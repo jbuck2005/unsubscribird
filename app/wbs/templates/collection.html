@@ -8,7 +8,7 @@
   {{ brand.icons(base, asset_v) }}
   <link rel="stylesheet" href="{{ base }}/static/kids.css?v={{ asset_v }}">
 </head>
-<body>
+<body data-admin="{{ 1 if admin else 0 }}">
   <header class="kids-head">
     <div class="title">
       <img class="mark" src="{{ base }}/static/brand/mark-192.png?v={{ asset_v }}" alt="">
@@ -34,6 +34,19 @@
 
   <main id="book" class="book"></main>
   <footer class="kids-foot">v{{ version }}</footer>
+  {% if admin %}
+  <div id="picker" class="viewer picker" hidden role="dialog" aria-modal="true" aria-labelledby="pick-title">
+    <div class="pick-box">
+      <div class="pick-head">
+        <h2 id="pick-title">Choose a picture</h2>
+        <button id="pick-auto" class="chip" title="Let the station pick the picture again">Automatic</button>
+        <button class="close" id="pick-close" aria-label="Close">✕</button>
+      </div>
+      <p id="pick-msg" class="pick-msg"></p>
+      <div id="pick-grid" class="pick-grid"></div>
+    </div>
+  </div>
+  {% endif %}
   <script src="{{ base }}/static/collection.js?v={{ asset_v }}"></script>
 </body>
 </html>

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* **Collection book: choose a bird's picture.** When the station picks the wrong frame (a chickadee that landed
+  first in a Purple Finch clip), log in and press 🖼 on the bird's sticker: it shows every kept frame of that
+  year's visits with the bird, newest first, and the one you tap becomes the bird's picture in the book, on its
+  card and on that visit's tile on the home page. **Automatic** goes back to the station's pick. Only frames of
+  visits the home page shows can be chosen, never one marked as another bird; without a login the button isn't
+  there and the API refuses.
 * **Home page: "Wrong bird?" names the bird.** The box under a clip now offers the same species autocomplete as
   Review: type "chick" or "bcc" and pick Black-capped Chickadee from the list (the day's other birds are offered
   while it's empty). Anything else typed is still sent as a note. On Review, a flagged visit offers the kid's pick
