@@ -5,6 +5,20 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-11-28: Choose a bird's picture in the collection book (#73)
+
+**Changed:** My Purple Finch sticker showed a chickadee, because the chickadee landed first in the only Purple
+Finch clip and scored best. #73 adds a 🖼 button on each sticker (only when I'm logged in). It lists every kept
+frame of that year's visits with the bird, and the one I tap becomes the bird's picture in the book, on its card
+and on that visit's home page tile. Automatic goes back to the station's pick. Stored per species in the DB.
+
+**Status:** Tests pass and the picker works in a browser with made-up frames. Not tried on my edge station yet.
+
+**Next:** Once edge deploys, open the collection book logged in, fix the Purple Finch picture, and check the card
+and the home page tile follow.
+
+---
+
 ## 2026-11-28: Bird name autocomplete on the kids' Wrong bird? (#72)
 
 **Changed:** The Wrong bird? box on the home page was a plain text field. #72 gives it the same species picker as
