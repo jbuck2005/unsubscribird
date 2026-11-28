@@ -304,8 +304,24 @@ class Recognizer:
         mine = {i for i in ids if fs.get(i, lab["species"]) == species}
         return mine, {i for i in ids if i not in mine}
 
+    def chosen_frame(self, species: str | None, trace_id: str | None = None):
+        """The frame a person chose as `species`' picture (collection book, species card), if it is still kept;
+        with `trace_id`, only when it belongs to that visit."""
+        if not species:
+            return None
+        f = self.db.one("""SELECT f.* FROM species s JOIN frames f ON f.id=s.portrait_frame
+                           WHERE s.name=? AND f.rejected=0""", species)
+        if not f or (trace_id is not None and f["trace_id"] != trace_id):
+            return None
+        # Marked as another bird since it was chosen (a mixed visit): not this species' picture any more.
+        return None if f["id"] in self.species_frames(f["trace_id"], species)[1] else f
+
     def best_frame(self, trace_id: str, species: str | None = None):
-        """The visit's best frame; on a mixed visit, one that shows `species` (never another species' frame)."""
+        """The visit's best frame; on a mixed visit, one that shows `species` (never another species' frame).
+        The frame a person chose as the species' picture wins when it is from this visit."""
+        chosen = self.chosen_frame(species, trace_id)
+        if chosen:
+            return chosen
         mine, others = self.species_frames(trace_id, species)
         rows = self.db.q("""SELECT * FROM frames WHERE trace_id=? AND rejected=0
                             ORDER BY (kind='clip') DESC, score DESC""", trace_id)
@@ -382,15 +398,18 @@ class Recognizer:
         return list(items.values())[:GALLERY_MAX]
 
     def portrait(self, trace_id: str, species: str | None = None) -> bytes | None:
-        """The bird crop (if detected) or the whole frame of a visit's best frame, as a ~640 px JPEG."""
+        """The bird crop (if detected) or the whole frame of a visit's best frame (or the frame a person chose for
+        the species), as a ~640 px JPEG."""
         from PIL import Image
         from .detect import square_crop_box
         mine, others = self.species_frames(trace_id, species)
         rows = self.db.q("""SELECT f.id, f.path, d.x1, d.y1, d.x2, d.y2 FROM frames f
                             LEFT JOIN detections d ON d.frame_id=f.id WHERE f.trace_id=? AND f.rejected=0
                             ORDER BY (d.frame_id IS NOT NULL) DESC, (f.kind='clip') DESC, f.score DESC""", trace_id)
-        # On a mixed visit: a frame marked as this species, else one not marked as another species.
-        f = next((r for r in rows if r["id"] in mine), None) or next((r for r in rows if r["id"] not in others), None) \
+        # The frame a person chose for this species; on a mixed visit, a frame marked as this species, else one
+        # not marked as another species.
+        chosen = self.chosen_frame(species, trace_id)
+        f = next((r for r in rows if chosen and r["id"] == chosen["id"]), None) or next((r for r in rows if r["id"] in mine), None) or next((r for r in rows if r["id"] not in others), None) \
             or (rows[0] if rows else None)
         if not f:
             return None

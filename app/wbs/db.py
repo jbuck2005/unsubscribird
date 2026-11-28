@@ -142,6 +142,9 @@ class DB:
                              ("triage", "TEXT"), ("triaged", "REAL")):
                 if col not in vcols:  # 0.5: live recognition result published to Home Assistant
                     c.execute(f"ALTER TABLE visits ADD COLUMN {col} {typ}")
+            scols = {r[1] for r in c.execute("PRAGMA table_info(species)")}
+            if "portrait_frame" not in scols:   # 0.31: the frame a person chose as the species' picture
+                c.execute("ALTER TABLE species ADD COLUMN portrait_frame INTEGER")
             if not c.execute("SELECT 1 FROM species LIMIT 1").fetchone():
                 c.executemany("INSERT INTO species(name, scientific, kind, note) VALUES (?,?,?,?)",
                               [(n, s, "other", note) for n, s, note in NON_BIRD] +

@@ -475,7 +475,14 @@ def api_public_day(day: str | None = None, species: str | None = None):
 @app.get("/collection", response_class=HTMLResponse)
 def page_collection(request: Request):
     """The kids' collection book: every bird found this year, and the ones still to find."""
-    return templates.TemplateResponse(request, "collection.html", {"version": version_label, "page": "collection"})
+    return templates.TemplateResponse(request, "collection.html", {"version": version_label, "page": "collection",
+                                                                   "admin": logged_in(request)})
+
+
+def portrait_url(trace_id: str, species: str, pick: int | None = None) -> str:
+    """The collection book's picture of `species` from a visit; `pick` (the chosen frame) changes the address, so a
+    browser that cached the old picture fetches the new one."""
+    return f"/api/public/portrait/{quote(trace_id)}?species={quote(species)}" + (f"&pick={pick}" if pick else "")
 
 
 @app.get("/api/public/collection")
@@ -502,11 +509,18 @@ def api_public_collection(year: int | None = None):
             rank = (sp == r["shown"], r["labelled"] is not None, r["rec_conf"] or 0, r["ts"])
             it = found.setdefault(sp, {"species": sp, "first": r["ts"], "visits": 0, "rank": None})
             it["visits"] += 1
+            it.setdefault("traces", set()).add(r["trace_id"])
             if it["rank"] is None or rank > it["rank"]:
-                it.update(rank=rank, portrait=f"/api/public/portrait/{quote(r['trace_id'])}?species={quote(sp)}")
+                it.update(rank=rank, portrait=portrait_url(r["trace_id"], sp))
+    for sp, it in found.items():   # a picture a person chose wins, when its visit counts for this year
+        chosen = recognizer.chosen_frame(sp)
+        it["chosen"] = bool(chosen and chosen["trace_id"] in it["traces"])
+        if it["chosen"]:
+            it["portrait"] = portrait_url(chosen["trace_id"], sp, chosen["id"])
     first_ts = db.one("SELECT MIN(ts) t FROM visits")["t"]
     return {"year": year, "first_year": datetime.fromtimestamp(first_ts).year if first_ts else year,
-            "found": sorted(({k: v for k, v in it.items() if k != "rank"} for it in found.values()), key=lambda x: x["first"]),
+            "found": sorted(({k: v for k, v in it.items() if k not in ("rank", "traces")} for it in found.values()),
+                            key=lambda x: x["first"]),
             "to_find": sorted(n for n, r in birds.items() if r["active"] and n not in found)}
 
 
@@ -582,11 +596,16 @@ def api_public_species_card(species: str):
     ranked = [s for s, _ in totals.most_common() if s in birds]
     best = max(mine, key=lambda r: (r["shown"] == species, r["labelled"] is not None, r["rec_conf"] or 0, r["ts"]),
                default=None)
+    chosen = recognizer.chosen_frame(species)
+    if chosen and any(r["trace_id"] == chosen["trace_id"] for r in mine):   # the picture a person chose
+        portrait = portrait_url(chosen["trace_id"], species, chosen["id"])
+    else:
+        portrait = portrait_url(best["trace_id"], species) if best else None
     stat = lambda rs: len(rs)   # noqa: E731
     from .facts import FACTS
     return {"species": species, "scientific": sp["scientific"] or "", "kind": sp["kind"], "note": sp["note"] or "",
             "facts": FACTS.get(species, []),
-            "portrait": f"/api/public/portrait/{quote(best['trace_id'])}?species={quote(species)}" if best else None,
+            "portrait": portrait,
             "about": about_links([species]).get(species, {}),
             "today": stat([r for r in mine if r["ts"] >= midnight.timestamp()]),
             "week": stat([r for r in mine if r["ts"] >= now.timestamp() - 7 * 86400]),
@@ -604,8 +623,9 @@ def _portrait(trace_id: str, species: str) -> bytes | None:
 
 
 @app.get("/api/public/portrait/{trace_id}")
-def api_public_portrait(trace_id: str, species: str = ""):
-    """A square crop of the bird from a public visit's best frame (the collection book's pictures)."""
+def api_public_portrait(trace_id: str, species: str = "", pick: int = 0):
+    """A square crop of the bird from a public visit's best frame (the collection book's pictures). `pick` only
+    keeps browsers from showing a cached picture after a person chooses another one."""
     if not public_visit(trace_id):
         raise HTTPException(404, "not found")
     try:
@@ -615,6 +635,69 @@ def api_public_portrait(trace_id: str, species: str = ""):
     if not jpeg:
         raise HTTPException(404, "no picture")
     return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
+
+
+class PortraitIn(BaseModel):
+    species: str
+    frame_id: int | None = None   # None: back to the automatic picture
+
+
+def portrait_frames(species: str, year: int | None = None) -> list[Any]:
+    """Frames that may be `species`' picture: kept frames of public visits it is in (in `year`, if given), never
+    a frame a person marked as another species. Newest visits first, best frames first within a visit."""
+    from datetime import datetime
+    args: list[Any] = [species, species]
+    when = ""
+    if year:
+        when = " AND v.ts >= ? AND v.ts < ?"
+        args += [datetime(year, 1, 1).astimezone().timestamp(), datetime(year + 1, 1, 1).astimezone().timestamp()]
+    visits = db.q(f"""SELECT v.trace_id, v.ts FROM visits v LEFT JOIN labels l USING(trace_id)
+                      WHERE {PUBLIC_VISIT} AND (COALESCE(l.species, v.rec_species) = ?
+                        OR EXISTS (SELECT 1 FROM json_each(COALESCE(l.also, '[]')) WHERE value = ?)){when}
+                      ORDER BY v.ts DESC LIMIT 60""", *args)
+    out = []
+    for v in visits:
+        _, others = recognizer.species_frames(v["trace_id"], species)
+        for f in db.q("""SELECT * FROM frames WHERE trace_id=? AND rejected=0
+                         ORDER BY (kind='clip') DESC, score DESC, t""", v["trace_id"]):
+            if f["id"] not in others:
+                out.append((v, f))
+    return out
+
+
+def portrait_frame_ok(species: str, frame_id: int) -> bool:
+    """Can this frame be `species`' picture? A kept frame of a public visit the species is in, not one a person
+    marked as another species."""
+    f = db.one(f"""SELECT f.trace_id FROM frames f JOIN visits v USING(trace_id) LEFT JOIN labels l USING(trace_id)
+                   WHERE f.id=? AND f.rejected=0 AND {PUBLIC_VISIT} AND (COALESCE(l.species, v.rec_species) = ?
+                     OR EXISTS (SELECT 1 FROM json_each(COALESCE(l.also, '[]')) WHERE value = ?))""",
+               frame_id, species, species)
+    return bool(f) and frame_id not in recognizer.species_frames(f["trace_id"], species)[1]
+
+
+@app.get("/api/species-portrait")
+def api_species_portrait(species: str, year: int | None = None):
+    """For the collection book's 🖼: the frames a person can choose as the species' picture (up to 300)."""
+    if not db.one("SELECT 1 FROM species WHERE name=?", species):
+        raise HTTPException(404, "unknown species")
+    chosen = recognizer.chosen_frame(species)
+    frames = [{"id": f["id"], "trace_id": v["trace_id"], "ts": v["ts"], "thumb": f"/img/{f['thumb'] or f['path']}"}
+              for v, f in portrait_frames(species, year)[:300]]
+    return {"species": species, "chosen": chosen["id"] if chosen else None, "frames": frames}
+
+
+@app.post("/api/species-portrait")
+def api_set_species_portrait(body: PortraitIn):
+    """Choose the frame shown as a species' picture (collection book, species card), or go back to automatic.
+    Only a frame of a public visit the species is in."""
+    if not db.one("SELECT 1 FROM species WHERE name=?", body.species):
+        raise HTTPException(404, "unknown species")
+    if body.frame_id is not None and not portrait_frame_ok(body.species, body.frame_id):
+        raise HTTPException(400, "that frame isn't a picture of this bird")
+    with db.tx() as c:
+        c.execute("UPDATE species SET portrait_frame=? WHERE name=?", (body.frame_id, body.species))
+    _portrait.cache_clear()
+    return {"ok": True, "chosen": body.frame_id}
 
 
 # ---- API ------------------------------------------------------------------------
