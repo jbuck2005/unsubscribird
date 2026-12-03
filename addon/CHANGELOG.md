@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* **Clips from a Home Assistant on HTTPS.** The add-on always fetched clips from `http://homeassistant:8123`,
+  so on a Home Assistant that only answers HTTPS (or on another port) every clip failed and visits fell back to
+  the snapshot. New options: **Home Assistant address for clips** (`ha_url`) and, for a certificate from your own
+  CA, **Home Assistant CA certificate** (`ha_ca_cert`, the CA's PEM, pasted). Docker: `UNSUB_HA_CA_CERT` names a
+  PEM file. Both empty = as before.
 * **Collection book: choose a bird's picture.** When the station picks the wrong frame (a chickadee that landed
   first in a Purple Finch clip), log in and press 🖼 on the bird's sticker: it shows every kept frame of that
   year's visits with the bird, newest first, and the one you tap becomes the bird's picture in the book, on its

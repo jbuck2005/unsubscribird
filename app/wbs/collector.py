@@ -91,7 +91,9 @@ class Collector:
         self.latest_trace: dict[str, str] = {}
         self.stats = {"mqtt": "starting", "messages": 0, "clips": 0, "last_error": ""}
         self.stop = threading.Event()
-        self.http = requests.Session()
+        self.http = requests.Session()     # only fetches clips from Home Assistant (ha_url)
+        if settings.ha_ca_cert:
+            self.http.verify = settings.ha_ca_cert
         self.client = None
         self.on_connected = None        # callable() run after every (re)connect, e.g. HA discovery
         self.detector = None            # OWL-ViT (detect.Detector), when enabled: overrules "nothing moved"

@@ -41,6 +41,8 @@ class Settings:
     bridge_topic: str = field(default_factory=lambda: _env("UNSUB_BRIDGE_TOPIC", "vicohome_mqtt"))
     ha_url: str = field(default_factory=lambda: (
         _env("UNSUB_HA_URL") or f"http://{_env('UNSUB_HA_HOST', 'localhost')}:8123").rstrip("/"))
+    # A CA file (PEM) for an https ha_url whose certificate isn't from a public CA. Empty = the usual public CAs.
+    ha_ca_cert: str = field(default_factory=lambda: _env("UNSUB_HA_CA_CERT"))
     lmstudio_url: str = field(default_factory=lambda: (
         _env("UNSUB_LMSTUDIO_URL") or (f"http://{_env('UNSUB_AI_HOST')}:1234" if _env("UNSUB_AI_HOST") else "")).rstrip("/"))
     lmstudio_model: str = field(default_factory=lambda: _env("UNSUB_LMSTUDIO_MODEL", ""))

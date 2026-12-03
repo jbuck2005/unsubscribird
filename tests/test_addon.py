@@ -124,7 +124,7 @@ def test_every_option_has_a_setting_and_a_label():
     schema = re.search(r"^schema:\n((?:  .*\n)+)", config, re.M).group(1)
     options = set(re.findall(r"^  (\w+):", schema, re.M))
     labels = set(re.findall(r"^  (\w+):\n    name:", (ROOT / "addon/translations/en.yaml").read_text(), re.M))
-    assert options == set(start.OPTION_ENV) == labels
+    assert options == set(start.OPTION_ENV) | set(start.FILE_OPTIONS) == labels
 
 
 def test_the_add_on_version_is_the_app_version():

@@ -20,6 +20,12 @@ configuration:
   lmstudio_model:
     name: LM Studio model
     description: Empty = whichever vision model is loaded.
+  ha_url:
+    name: Home Assistant address for clips
+    description: Where clips are downloaded from. Empty = http://homeassistant:8123. Set it if Home Assistant only answers HTTPS or on another port, e.g. https://homeassistant.example.org.
+  ha_ca_cert:
+    name: Home Assistant CA certificate
+    description: Only if that address uses a certificate from your own CA. Paste the CA's PEM (-----BEGIN CERTIFICATE----- ...), never a private key. Empty = the usual public CAs.
   bridge_topic:
     name: Bridge MQTT topic
     description: The topic ha-vicohome-bridge publishes on.

@@ -3,15 +3,20 @@ Supervisor knows about) into UNSUB_* settings. Anywhere else, .env already set t
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import logging
 import os
 import re
+import ssl
 from pathlib import Path
 
 import requests
 
 OPTIONS = Path("/data/options.json")
+HA_CA = Path("/data/ha_ca.pem")     # the ha_ca_cert option, written out for requests (see ha_ca_env)
+PEM_CERT = re.compile(r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", re.S)
 IMAGES = "/media/unsubscribird"     # clips and frames: in HA's media folder, out of the add-on's own backup
 # CPU priority as an add-on (0 normal, 19 lowest). Home Assistant shares the computer and comes first: embedding,
 # training and ffmpeg (which inherits it) only get the CPU it leaves free.
@@ -29,6 +34,7 @@ OPTION_ENV = {
     "allowed_hosts": "UNSUB_ALLOWED_HOSTS",
     "lmstudio_url": "UNSUB_LMSTUDIO_URL",
     "lmstudio_model": "UNSUB_LMSTUDIO_MODEL",
+    "ha_url": "UNSUB_HA_URL",
     "bridge_topic": "UNSUB_BRIDGE_TOPIC",
     "ha_id": "UNSUB_HA_ID",
     "embed_threads": "UNSUB_EMBED_THREADS",
@@ -38,6 +44,8 @@ OPTION_ENV = {
     "mqtt_user": "UNSUB_MQTT_USER",
     "mqtt_password": "UNSUB_MQTT_PASSWORD",
 }
+# add-on options that become a file rather than a setting (ha_ca_env)
+FILE_OPTIONS = ("ha_ca_cert",)
 
 
 def environment(options: dict, mqtt: dict) -> dict[str, str]:
@@ -55,6 +63,37 @@ def environment(options: dict, mqtt: dict) -> dict[str, str]:
         elif value not in (None, ""):
             env[name] = str(value)
     return env
+
+
+def ha_ca_env(options: dict, path: Path = HA_CA) -> dict[str, str]:
+    """The ha_ca_cert option (PEM text of the CA that signed Home Assistant's certificate) written to `path` for the
+    clip downloads, as {"UNSUB_HA_CA_CERT": path}; {} when it is empty or holds no certificate. The options form is a
+    one-line box, so a pasted PEM arrives with spaces for line breaks: each certificate is rebuilt from its base64.
+    Anything that is not a certificate (a private key pasted by mistake) is never written or logged."""
+    text = str(options.get("ha_ca_cert") or "")
+    certs = []
+    for body in PEM_CERT.findall(text):
+        b64 = "".join(body.split())
+        try:
+            base64.b64decode(b64, validate=True)
+        except (binascii.Error, ValueError):
+            certs = []
+            break
+        lines = "\n".join(b64[i:i + 64] for i in range(0, len(b64), 64))
+        certs.append(f"-----BEGIN CERTIFICATE-----\n{lines}\n-----END CERTIFICATE-----\n")
+    if certs:
+        try:
+            ssl.create_default_context(cadata="".join(certs))    # well-formed base64 isn't always a certificate
+        except ssl.SSLError:
+            certs = []
+    if not certs:
+        path.unlink(missing_ok=True)
+        if text.strip():
+            LOG.warning("ha_ca_cert holds no readable certificate (-----BEGIN CERTIFICATE----- ... -----END "
+                        "CERTIFICATE-----); clips are fetched with the usual public CAs")
+        return {}
+    path.write_text("".join(certs))
+    return {"UNSUB_HA_CA_CERT": str(path)}
 
 
 def mqtt_service(token: str) -> dict:
@@ -91,7 +130,8 @@ def main() -> None:
     if token and OPTIONS.exists():
         mqtt = mqtt_service(token)
         LOG.info("Home Assistant add-on; MQTT broker %s", "from the Supervisor" if mqtt else "from the options")
-        os.environ.update(environment(json.loads(OPTIONS.read_text()), mqtt))
+        options = json.loads(OPTIONS.read_text())
+        os.environ.update(environment(options, mqtt) | ha_ca_env(options))
         os.environ["UNSUB_HA_TOKEN"] = token     # homeassistant_api in config.yaml: read-only use, one sensor
         Path(IMAGES).mkdir(parents=True, exist_ok=True)
         os.nice(NICE)
