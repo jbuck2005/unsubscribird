@@ -5,6 +5,24 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-03: Review of outside PR #75 (clips from an HTTPS Home Assistant)
+
+**Changed:** Nothing merged. #75 is the first PR from someone outside the project. It adds two add-on options:
+`ha_url` (where clips are downloaded from; empty = today's `http://homeassistant:8123`) and `ha_ca_cert` (a pasted
+home-CA certificate, written to `/data/ha_ca.pem` and used only to verify the clip download). Docker gets
+`UNSUB_HA_CA_CERT`. It targets edge from `dev/ha-url-https`, no workflow changes, no token sent to the new address.
+
+**Status:** Locally 283 tests pass. CI has not run: GitHub is holding the runs for my approval (first-time
+contributor). One real bug: the CA is set on the session (`Session.verify`), and `requests` lets
+`REQUESTS_CA_BUNDLE` / `CURL_CA_BUNDLE` override that, so with those set the pasted CA is ignored. Fix: pass
+`verify=` on each clip `get`. Also unknown: whether my edge updater deploys a squash commit whose author is the
+contributor rather than me.
+
+**Next:** Approve the CI runs, ask for the per-request `verify=` fix, then squash-merge into edge once green.
+Untested on my system: I don't run Home Assistant on HTTPS, so my edge box can't prove the new path.
+
+---
+
 ## 2026-11-28: Choose a bird's picture in the collection book (#73)
 
 **Changed:** My Purple Finch sticker showed a chickadee, because the chickadee landed first in the only Purple
