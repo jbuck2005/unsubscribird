@@ -38,6 +38,17 @@ The sidebar needs a Home Assistant login. To show the kids' page on a tablet wit
 under **Network** (8095 is the usual one), set **This computer's address**, and set a **Settings password** for
 Settings on that port. Port 8095 is plain HTTP: keep it on your own network and don't forward it to the internet.
 
+## Home Assistant on HTTPS or another port
+
+Clips are downloaded from Home Assistant at `http://homeassistant:8123`. If your Home Assistant only answers
+HTTPS, or on another port, set **Home Assistant address for clips** to an address that reaches it from the add-on,
+for example `https://homeassistant.example.org`. The certificate must match that name.
+
+If the certificate comes from your own CA (not a public one such as Let's Encrypt), paste that CA's certificate
+into **Home Assistant CA certificate**: the text from `-----BEGIN CERTIFICATE-----` to
+`-----END CERTIFICATE-----`. The one-line box is fine; the line breaks are put back. Paste the CA, never a private
+key. Without it, downloads from that address fail with a certificate error, as they should.
+
 ## Where your data lives
 
 * The database, the trained model and the downloaded models are in the add-on's own folder, in Home Assistant

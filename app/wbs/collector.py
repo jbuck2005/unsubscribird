@@ -91,10 +91,18 @@ class Collector:
         self.latest_trace: dict[str, str] = {}
         self.stats = {"mqtt": "starting", "messages": 0, "clips": 0, "last_error": ""}
         self.stop = threading.Event()
-        self.http = requests.Session()
+        self.http = requests.Session()     # only fetches clips from Home Assistant (ha_url)
+        # Passed on every clip GET (see clip_get): requests lets REQUESTS_CA_BUNDLE / CURL_CA_BUNDLE override a
+        # Session's verify, but not one given to the request itself.
+        self.ha_verify = settings.ha_ca_cert or True
         self.client = None
         self.on_connected = None        # callable() run after every (re)connect, e.g. HA discovery
         self.detector = None            # OWL-ViT (detect.Detector), when enabled: overrules "nothing moved"
+
+    def clip_get(self, clip_url: str) -> requests.Response:
+        """GET a clip from Home Assistant (clip_url already checked against CLIP_URL), streamed, no redirects."""
+        return self.http.get(f"{self.s.ha_url}{clip_url}", timeout=60, stream=True, allow_redirects=False,
+                             verify=self.ha_verify)
 
     def still_animal(self, trace: str) -> dict[str, Any] | None:
         """OWL-ViT's bird or squirrel in the visit's best clip frame, if it is sure enough; None otherwise."""
@@ -267,7 +275,7 @@ class Collector:
             if not v["clip"] or not v["clip_url"] or not CLIP_URL.fullmatch(v["clip_url"]):
                 return "same"
             clip = self.s.image_dir / v["clip"]
-            r = self.http.get(f"{self.s.ha_url}{v['clip_url']}", timeout=60, stream=True, allow_redirects=False)
+            r = self.clip_get(v["clip_url"])
             if r.status_code != 200:
                 r.close()
                 return "gone"
@@ -342,7 +350,7 @@ class Collector:
             if not clip.exists():
                 if not CLIP_URL.fullmatch(v["clip_url"]):
                     raise RuntimeError(f"bad clip_url {v['clip_url']!r}")
-                r = self.http.get(f"{self.s.ha_url}{v['clip_url']}", timeout=60, stream=True, allow_redirects=False)
+                r = self.clip_get(v["clip_url"])
                 if r.status_code != 200:
                     raise RuntimeError(f"clip HTTP {r.status_code}")
                 out_dir.mkdir(parents=True, exist_ok=True)

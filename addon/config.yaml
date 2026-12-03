@@ -39,6 +39,8 @@ schema:
   allowed_hosts: str?
   lmstudio_url: url?
   lmstudio_model: str?
+  ha_url: url?
+  ha_ca_cert: str?
   bridge_topic: str
   ha_id: match(^[a-z0-9_]+$)
   embed_threads: int(1,16)
