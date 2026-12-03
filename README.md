@@ -326,6 +326,9 @@ image, and run entirely on your computer: nothing is sent to them over the netwo
 
 ## Contributors
 
+Help is welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) for how to run the tests and send a pull request (into
+`edge`), and [SECURITY.md](SECURITY.md) to report a security problem privately.
+
 🎉 Thank you to [@sh4dgun](https://github.com/sh4dgun), who sent the project's first outside pull request,
 [#75](https://github.com/jbuck2005/unsubscribird/pull/75) (December 2026): downloading clips from a Home Assistant
 that only answers HTTPS. It landed in [#76](https://github.com/jbuck2005/unsubscribird/pull/76).
