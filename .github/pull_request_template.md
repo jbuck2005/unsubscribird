@@ -13,4 +13,4 @@
 - [ ] Tests, docs and screenshots use made-up data only: no real serials, clip ids, IPs, hostnames, emails or tokens
 - [ ] No passwords, tokens or credentials are logged
 - [ ] Pages load nothing from third-party services (no CDNs)
-- [ ] No AI attribution (`Co-Authored-By` trailers, "Generated with" lines)
+- [ ] No AI co-author trailers or tool credits ("Generated with" lines)
