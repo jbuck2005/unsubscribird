@@ -18,8 +18,14 @@ contributor). One real bug: the CA is set on the session (`Session.verify`), and
 `verify=` on each clip `get`. Also unknown: whether my edge updater deploys a squash commit whose author is the
 contributor rather than me.
 
-**Next:** Approve the CI runs, ask for the per-request `verify=` fix, then squash-merge into edge once green.
-Untested on my system: I don't run Home Assistant on HTTPS, so my edge box can't prove the new path.
+**Update, same day:** I took #75 into #76 on my own branch with the per-request `verify=` fix (and the compose
+file now passes `UNSUB_HA_API_URL`), closed #75 with thanks, and credited the contributor. A separate security
+review found nothing blocking. #76 is squash-merged into edge. For a real test I put a small Caddy HTTPS proxy
+(its own CA, only `/local/*` passed through) next to the station; the station can reach it with the CA.
+
+**Next:** Edit the station's stack: add `UNSUB_HA_CA_CERT` and `UNSUB_HA_API_URL` to the compose environment,
+point `UNSUB_HA_URL` at the proxy, `UNSUB_HA_CA_CERT=/data/ha_ca.pem`, and `UNSUB_HA_API_URL` at Home
+Assistant's own /api. Then watch real visits get full clips. Not proven until that's run for a day.
 
 ---
 
