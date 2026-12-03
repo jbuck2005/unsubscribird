@@ -41,6 +41,8 @@ class Settings:
     bridge_topic: str = field(default_factory=lambda: _env("UNSUB_BRIDGE_TOPIC", "vicohome_mqtt"))
     ha_url: str = field(default_factory=lambda: (
         _env("UNSUB_HA_URL") or f"http://{_env('UNSUB_HA_HOST', 'localhost')}:8123").rstrip("/"))
+    # A CA file (PEM) for an https ha_url whose certificate isn't from a public CA. Empty = the usual public CAs.
+    ha_ca_cert: str = field(default_factory=lambda: _env("UNSUB_HA_CA_CERT"))
     lmstudio_url: str = field(default_factory=lambda: (
         _env("UNSUB_LMSTUDIO_URL") or (f"http://{_env('UNSUB_AI_HOST')}:1234" if _env("UNSUB_AI_HOST") else "")).rstrip("/"))
     lmstudio_model: str = field(default_factory=lambda: _env("UNSUB_LMSTUDIO_MODEL", ""))
@@ -108,6 +110,10 @@ class Settings:
     clip_skip_s: float = field(default_factory=lambda: float(_env("UNSUB_CLIP_SKIP_SECONDS", "2")))
     # Delete the clip (only the clip) of a visit a person confirmed as Empty, this many days after the visit. 0 = keep.
     empty_clip_days: int = field(default_factory=lambda: int(_env("UNSUB_EMPTY_CLIP_DAYS", "14")))
+    # Visits every signal calls Empty skip To review (triage.py); this many of each day's come back the next day
+    # as training negatives, spread over the times of day. Off = every visit goes to To review, as before.
+    empty_auto_file: bool = field(default_factory=lambda: _env("UNSUB_EMPTY_AUTO_FILE", "true").lower() in ("1", "true", "yes"))
+    empty_review_per_day: int = field(default_factory=lambda: int(_env("UNSUB_EMPTY_REVIEW_PER_DAY", "2")))
 
     @property
     def db_path(self) -> Path:

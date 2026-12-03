@@ -123,10 +123,18 @@ Home Assistant Green, use Docker on another computer instead.
   place, right after download: a lossless stream copy from the first keyframe at or after `UNSUB_CLIP_SKIP_SECONDS`
   (default 2; the camera's keyframes are 2 s apart). Clips with no keyframe within 0.5 s after that, or that would
   drop under 2 s, stay whole. `visits.clip_cut` records the cut.
-* **Empty clips don't pile up.** Once a visit you confirmed as Empty is `UNSUB_EMPTY_CLIP_DAYS` old (default 14,
-  0 = keep forever; also on the Settings page), its clip is deleted. Frames, thumbnails and the label stay, so
-  training is unaffected. Excluded visits, and labels changed in the last day, are left alone.
-  `visits.clip_removed` records when.
+* **Sure Empty visits skip review.** A visit goes to the **Filed Empty** queue instead of To review when every
+  signal agrees it is empty: nothing moved (or LM Studio saw nothing in any frame), the detector boxed nothing,
+  the trained model (if one is active) says Empty at 90 % or more, and nobody flagged it. It still counts as Empty,
+  but it isn't training data unless you confirm it. Each morning `UNSUB_EMPTY_REVIEW_PER_DAY` (default 2) of the
+  previous day's filed visits come back to To review as training negatives: the times of day with the fewest
+  confirmed Empty visits in the last two weeks first, and in each the clip that moved most. **Back to review**
+  returns any filed visit for good. `UNSUB_EMPTY_AUTO_FILE=false` (also on the Settings page) turns it off and
+  puts every filed visit back. `visits.triage` records it.
+* **Empty clips don't pile up.** Once a visit you confirmed as Empty, or a filed Empty visit, is
+  `UNSUB_EMPTY_CLIP_DAYS` old (default 14, 0 = keep forever; also on the Settings page), its clip is deleted.
+  Frames, thumbnails and the label stay, so training is unaffected. Excluded visits, and labels changed or visits
+  filed in the last day, are left alone. `visits.clip_removed` records when.
 * Frames come from the full-resolution clip (2304x1296), not the 640x360 snapshot. Each clip is scored at
   2 fps for change against its median frame, motion (a frame must differ from *both* neighbours) and sharpness;
   the best few frames, at least 1.5 s apart, are kept.
@@ -236,8 +244,8 @@ never with a merge commit, so `edge` stays a line of single commits. A squash ke
 
    `.github/workflows/release.yml` checks that the tag matches both version files, and that no other release was
    made the same day. It then builds and pushes `:<version>` and `:latest`, and **drafts** a GitHub Release with
-   the changelog section as its notes. It never publishes that release: read it over and press **Publish** on
-   GitHub yourself.
+   the version's `RELEASES.md` section as its notes (the changelog section if it has none). It never publishes that
+   release: read it over and press **Publish** on GitHub yourself.
 
 **One release a day.** A second `v*` tag on a day that already had a release fails the workflow before anything is
 built, and nothing is published. Re-run the workflow the next day, or delete the tag (`git push origin :v0.30.0`)
@@ -315,6 +323,15 @@ image, and run entirely on your computer: nothing is sent to them over the netwo
 }
 ```
 </details>
+
+## Contributors
+
+Help is welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) for how to run the tests and send a pull request (into
+`edge`), and [SECURITY.md](SECURITY.md) to report a security problem privately.
+
+🎉 Thank you to [@sh4dgun](https://github.com/sh4dgun), who sent the project's first outside pull request,
+[#75](https://github.com/jbuck2005/unsubscribird/pull/75) (December 2026): downloading clips from a Home Assistant
+that only answers HTTPS. It landed in [#76](https://github.com/jbuck2005/unsubscribird/pull/76).
 
 ## Licence
 

@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.31.0
+
+* **Clips from a Home Assistant on HTTPS.** The add-on always fetched clips from `http://homeassistant:8123`,
+  so on a Home Assistant that only answers HTTPS (or on another port) every clip failed and visits fell back to
+  the snapshot. New options: **Home Assistant address for clips** (`ha_url`) and, for a certificate from your own
+  CA, **Home Assistant CA certificate** (`ha_ca_cert`, the CA's PEM, pasted). Docker: `UNSUB_HA_CA_CERT` names a
+  PEM file. Both empty = as before. Contributed by sh4dgun.
+* **Collection book: choose a bird's picture.** When the station picks the wrong frame (a chickadee that landed
+  first in a Purple Finch clip), log in and press 🖼 on the bird's sticker: it shows every kept frame of that
+  year's visits with the bird, newest first, and the one you tap becomes the bird's picture in the book, on its
+  card and on that visit's tile on the home page. **Automatic** goes back to the station's pick. Only frames of
+  visits the home page shows can be chosen, never one marked as another bird; without a login the button isn't
+  there and the API refuses.
+* **Home page: "Wrong bird?" names the bird.** The box under a clip now offers the same species autocomplete as
+  Review: type "chick" or "bcc" and pick Black-capped Chickadee from the list (the day's other birds are offered
+  while it's empty). Anything else typed is still sent as a note. On Review, a flagged visit offers the kid's pick
+  first in the species box. The list comes from a new public `/api/public/species`, which holds names and seasons
+  only, no counts or labels.
+* **Review: pick the exact frame.** Each frame has ◀ and ▶ beside ↻: they swap it for the frame 1 s earlier or
+  later in the clip (Shift+click: 0.2 s), and the label follows like ↻. **🎞 Pick a frame from the clip** opens
+  the clip in the card, with ±1 s and ±0.1 s steps; **Select this frame** adds the frame on screen to the visit,
+  ticked (Confirm or Update saves it). Made for very short visits where the bird is only in the clip for a moment.
+* **Fewer Empty visits to review.** Visits that every signal calls Empty (nothing moved or LM Studio saw nothing,
+  no detector box, the trained model agrees at 90 % or more, not flagged) skip To review and go to a new
+  **Filed Empty** queue. They count as Empty but don't train unless you confirm them, and their clips are deleted
+  after `UNSUB_EMPTY_CLIP_DAYS` like confirmed Empty ones. Each morning 2 of the previous day's (Settings: *Empty
+  visits to review per day*) come back to To review as training negatives, from the times of day with the fewest
+  confirmed Empty visits. Doubtful empties always stay in To review. **Back to review** returns one; Settings:
+  *File sure Empty visits* turns it off.
+* **Home shows every visit of the day.** The kids' page only listed visits that had a clip, so on a day when the
+  camera bridge fetched few clips it said "2 visits so far today" while the gallery had 24. Visits without a clip
+  now show too, with their best frame as a still picture (in the tile and the big viewer), and count on the chips,
+  the bird's card and the collection book.
+* **Safer login.** After logging in you only go to a page on this site. A crafted link such as `next=/\host`
+  used to send the browser to another site. Wrong passwords are limited to 10 per address in 5 minutes.
+* The public "Wrong bird?" button is limited to 30 flags per address an hour, so nobody can flood the Flagged
+  queue.
+* **Pin the models** (optional): `UNSUB_OWL_REVISION` and `UNSUB_BIOCLIP_REVISION` take a commit of each model's
+  Hugging Face repo, so a change upstream can't change detection or recognition without you knowing. The log
+  shows the revision in use. Left empty, the newest files are used, as before.
+* `python -m wbs.backfill <folder>` takes the bridge's `clip_folder` (default `vicohome`).
+* CI installs only the packages the unit tests need. The real models still run in the Docker build check.
+* Releases: the drafted GitHub Release takes its notes from the version's story in `RELEASES.md`, joined into one
+  line per item so GitHub shows it without stray line breaks. The changelog section is used if there is no story.
+* Newer libraries: fastapi 0.165, uvicorn 0.55, pydantic 2.14.4, numpy 2.5.5, python-multipart 0.0.34 and
+  transformers 5.24.
+* Contributor guide (CONTRIBUTING.md), security policy with private reporting (SECURITY.md), code of conduct, and
+  issue and pull request templates.
+
 ## 0.30.0
 
 * **Phones get fresh pages after an update.** Scripts, styles and icons are versioned by a short hash of their

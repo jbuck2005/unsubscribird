@@ -21,140 +21,6 @@ function zoom(src) { $("img", lightbox).src = src; lightbox.hidden = false; }
 lightbox.addEventListener("click", () => (lightbox.hidden = true));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") lightbox.hidden = true; });
 
-// ---- species autocomplete -------------------------------------------------------
-// Ranks the species list as you type: "chick" or "bcc" finds Black-capped Chickadee, "black capped" ignores the
-// hyphen. The best match is highlighted, so Enter or Tab takes it, and leaving the field completes a partial name.
-const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
-  .replace(/['’.]/g, "").replace(/[-_/]/g, " ").replace(/\s+/g, " ").trim();
-function speciesScore(s, q) {
-  const name = s._n ??= norm(s.name), words = (s._w ??= name.split(" "));
-  if (name === q) return 0;
-  if (name.startsWith(q)) return 1;
-  const qw = q.split(" ");
-  if (qw.every((w) => words.some((x) => x.startsWith(w)))) return 2;
-  if (name.includes(q)) return 3;
-  if (!q.includes(" ") && words.map((w) => w[0]).join("").startsWith(q)) return 4;
-  if (s.scientific && norm(s.scientific).includes(q)) return 5;
-  if (q.length >= 3) { let i = 0; for (const c of name) if (c === q[i]) i++; if (i === q.length) return 6; }
-  return null;
-}
-// Ties go to species you've confirmed more often, then to ones expected around here this month.
-function matchSpecies(list, text, limit = 8) {
-  const q = norm(text);
-  if (!q) return [];
-  return list.map((s) => [speciesScore(s, q), s]).filter(([n]) => n !== null)
-    .sort(([a, x], [b, y]) => a - b || (y.visits || 0) - (x.visits || 0) || (y.season ?? 1) - (x.season ?? 1) || x.name.localeCompare(y.name))
-    .slice(0, limit).map(([, s]) => s);
-}
-const Autocomplete = {
-  list: null, input: null, items: [], active: -1, n: 0,
-
-  // opts: species() -> the list, hints() -> names to offer while the field is empty, pick(name) after a choice.
-  attach(input, opts) {
-    input.setAttribute("role", "combobox"); input.setAttribute("aria-autocomplete", "list");
-    input.setAttribute("aria-expanded", "false"); input.autocomplete = "off"; input.spellcheck = false;
-    input._ac = opts;
-    input.addEventListener("focus", () => this.open(input));
-    input.addEventListener("input", () => this.open(input));
-    input.addEventListener("blur", () => { if (this.input === input) { this.complete(input); this.close(); } });
-    input.addEventListener("keydown", (e) => this.key(e, input));
-  },
-
-  open(input) {
-    if (!this.list) {
-      this.list = document.createElement("ul");
-      this.list.className = "ac"; this.list.id = "ac-list"; this.list.setAttribute("role", "listbox"); this.list.hidden = true;
-      // mousedown, not click: the input keeps focus, so its blur doesn't complete to the wrong name first.
-      this.list.addEventListener("mousedown", (e) => {
-        const li = e.target.closest("li[data-i]");
-        e.preventDefault();
-        if (li) this.choose(+li.dataset.i);
-      });
-      document.body.append(this.list);
-      const place = () => this.place();
-      window.addEventListener("scroll", place, true); window.addEventListener("resize", place);
-    }
-    this.input = input;
-    const opts = input._ac, all = opts.species();
-    const text = input.value;
-    if (norm(text)) this.items = matchSpecies(all, text);
-    else {   // empty: the visit's own suggestions first, then the species you confirm most
-      const known = new Map(all.map((s) => [s.name.toLowerCase(), s]));
-      const hinted = (opts.hints?.() || []).map((h) => known.get(String(h || "").toLowerCase())).filter(Boolean);
-      const top = [...all].filter((s) => s.visits).sort((a, b) => b.visits - a.visits);
-      this.items = [...new Set([...hinted, ...top])].slice(0, 8);
-    }
-    // An exact name stays as typed; otherwise the best match is ready for Enter.
-    this.active = this.items.length && norm(text) ? 0 : -1;
-    this.render(text);
-  },
-
-  render(text) {
-    const q = norm(text).split(" ").filter(Boolean);
-    const mark = (name) => esc(name).replace(new RegExp(`\\b(${q.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") || "$^"})`, "gi"), "<b>$1</b>");
-    this.list.innerHTML = this.items.map((s, i) => `<li role="option" id="ac-${++this.n}" data-i="${i}" aria-selected="${i === this.active}"
-        class="${i === this.active ? "on" : ""}${s.season === 0 ? " unlikely" : ""}" title="${esc(s.season_text ? "This month: " + s.season_text : "")}">
-        <span>${q.length ? mark(s.name) : esc(s.name)}</span>${s.scientific ? `<i>${esc(s.scientific)}</i>` : ""}${s.visits ? `<small>${s.visits}</small>` : ""}</li>`).join("")
-      || (q.length ? `<li class="none">Not in the species list</li>` : "");
-    const show = !!this.list.innerHTML;
-    this.list.hidden = !show;
-    this.input.setAttribute("aria-expanded", String(show));
-    this.input.setAttribute("aria-controls", "ac-list");
-    const on = $("li.on", this.list);
-    on ? (this.input.setAttribute("aria-activedescendant", on.id), on.scrollIntoView({ block: "nearest" })) : this.input.removeAttribute("aria-activedescendant");
-    this.place();
-  },
-
-  place() {
-    if (!this.input || this.list.hidden) return;
-    const r = this.input.getBoundingClientRect();
-    const below = innerHeight - r.bottom;
-    Object.assign(this.list.style, { left: r.left + "px", minWidth: r.width + "px",
-      top: below < 220 && r.top > below ? "" : r.bottom + 2 + "px", bottom: below < 220 && r.top > below ? innerHeight - r.top + 2 + "px" : "" });
-  },
-
-  close() {
-    if (this.list) this.list.hidden = true;
-    if (this.input) { this.input.setAttribute("aria-expanded", "false"); this.input.removeAttribute("aria-activedescendant"); }
-    this.input = null;
-  },
-
-  choose(i) {
-    const s = this.items[i], input = this.input;
-    if (!s || !input) return;
-    input.value = s.name;
-    this.close();
-    input._ac.pick?.(s.name);
-  },
-
-  // A partial name becomes its best match; a name already in the list keeps its spelling from the list.
-  complete(input) {
-    const text = input.value.trim();
-    if (!text) return;
-    const all = input._ac.species();
-    const exact = all.find((s) => norm(s.name) === norm(text));
-    const best = exact || (this.input === input && this.active >= 0 ? this.items[this.active] : matchSpecies(all, text, 1)[0]);
-    if (best && best.name !== input.value) { input.value = best.name; input._ac.pick?.(best.name); }
-  },
-
-  key(e, input) {
-    const open = this.input === input && !this.list.hidden && this.items.length;
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      if (!open) { this.open(input); if (this.active < 0 && this.items.length) { this.active = 0; this.render(input.value); } e.preventDefault(); return; }
-      const n = this.items.length;
-      this.active = e.key === "ArrowDown" ? (this.active + 1) % n : (this.active - 1 + n) % n;
-      this.render(input.value); e.preventDefault();
-    } else if ((e.key === "Enter" || e.key === "Tab") && open && this.active >= 0) {
-      if (e.key === "Tab") { this.choose(this.active); return; }
-      this.choose(this.active);   // the input's own Enter handler then runs with the chosen name
-    } else if (e.key === "Enter") {
-      this.complete(input); this.close();
-    } else if (e.key === "Escape" && this.input === input && !this.list.hidden) {
-      this.close(); e.preventDefault(); e.stopImmediatePropagation();   // only the list closes, not a frame tag
-    }
-  },
-};
-
 // ---- review page ----------------------------------------------------------------
 // Species that aren't birds: their frames are never picked by the bird detector's box.
 const NOT_BIRDS = ["Squirrel", "Chipmunk", "Other animal"];
@@ -185,7 +51,7 @@ const Review = {
   },
 
   async counts() {
-    for (const q of ["review", "uncertain", "disagree", "check", "flagged", "waiting", "labelled", "failed", "excluded"]) {
+    for (const q of ["review", "uncertain", "disagree", "check", "flagged", "waiting", "filed", "labelled", "failed", "excluded"]) {
       const r = await api(`/api/visits?queue=${q}&limit=0`);
       $(`[data-count="${q}"]`).textContent = r.total;
     }
@@ -196,8 +62,9 @@ const Review = {
     $(".hint").innerHTML = q === "check"
       ? "Confirmed visits the latest model doubts, most doubtful first. It checked each one <b>without having seen it</b> (cross-validation). <b>Keep</b> if your label is right, type a new species and <b>Update</b> if not, or <b>Exclude</b> a visit that shouldn't train at all."
       : q === "excluded" ? "Visits kept out of counts, eBird and training. <b>Restore</b> puts one back."
+      : q === "filed" ? "Visits every signal calls Empty: nothing moved (or LM Studio saw nothing), the detector boxed nothing and the trained model agrees. They count as Empty but don't train, and their clips are deleted like confirmed Empty ones. Each morning a few of the day before come back to <b>To review</b> as training negatives. <b>Back to review</b> if one isn't empty, or <b>Confirm all</b> to make the loaded ones training data."
       : q === "disagree" ? "Visits to review where the trained model and LM Studio name different things, newest first. Each card starts on LM Studio's answer, so check the frames before you confirm. These are also in <b>To review</b>; a squirrel and a bird in one clip often lands here. <b>Confirm all</b> skips them: confirm each with Enter (or change the card first)."
-      : "Correct any visits that are wrong, then <b>Confirm all</b> saves every loaded visit with its current species. Only confirmed visits become training data. Frames with a ✓ are used, and only frames where the detector boxed a bird (yellow box) start ticked; click a frame to include or exclude it, ↻ to swap a blurry frame for a sharper one from the clip, or 🏷 when a frame shows another species (a squirrel in a chickadee visit). Tick <b>Count only</b> when the bird is too hidden or blurry to learn from: it still counts, but trains nothing.";
+      : "Correct any visits that are wrong, then <b>Confirm all</b> saves every loaded visit with its current species. Only confirmed visits become training data. Frames with a ✓ are used, and only frames where the detector boxed a bird (yellow box) start ticked; click a frame to include or exclude it, ↻ to swap a blurry frame for a sharper one from the clip, ◀ ▶ to move a frame 1 s back or forward (Shift+click: 0.2 s), <b>🎞 Pick a frame from the clip</b> to step through the clip and add the exact frame on screen, or 🏷 when a frame shows another species (a squirrel in a chickadee visit). Tick <b>Count only</b> when the bird is too hidden or blurry to learn from: it still counts, but trains nothing.";
     $$("#queues button").forEach((b) => b.classList.toggle("on", b.dataset.q === q));
     $("#queues button.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });   // phones: the chips scroll sideways
     this.load();
@@ -277,7 +144,9 @@ const Review = {
           ${f.x1 != null ? `<span class="det ${f.det_source}" title="${f.det_source === "owlvit" ? `detector: ${esc(f.det_label)} ${Math.round(f.det_score * 100)}%` : "moving region"}"
             style="left:${f.x1 * 100}%;top:${f.y1 * 100}%;width:${(f.x2 - f.x1) * 100}%;height:${(f.y2 - f.y1) * 100}%"></span>` : ""}</div>
           <span class="tick">${v._frames.has(f.id) ? "✓" : "✕"}</span><span class="num">${n + 1}${f.t != null ? " · " + f.t + "s" : ""}</span>
-          ${v.clip ? `<button class="regrab" title="Blurry? Grab a different frame from the clip (Shift+${n + 1})">↻</button>` : ""}
+          ${v.clip ? `<span class="fnav"><button class="step" data-step="-1" title="1 s earlier in the clip (Shift+click: 0.2 s)" aria-label="1 second earlier">◀</button>` +
+            `<button class="regrab" title="Blurry? Grab a different frame from the clip (Shift+${n + 1})">↻</button>` +
+            `<button class="step" data-step="1" title="1 s later in the clip (Shift+click: 0.2 s)" aria-label="1 second later">▶</button></span>` : ""}
           <button class="tagbtn" title="This frame shows a different species (Alt+${n + 1}, or t then ${n + 1})">🏷</button>
           <span class="ftag" ${v._fs.has(f.id) ? "" : "hidden"}>${esc(v._fs.get(f.id) || "")}</span>
           <div class="cap">${cap}${why}</div></div>`;
@@ -305,6 +174,8 @@ const Review = {
         ${v.disagree && !v.label ? `<span class="chip unknown" title="The trained model and LM Studio name different things: look before confirming">⚠ disagree</span>` : ""}
         ${v.flagged ? `<span class="chip unknown" title="Someone pressed Wrong bird? on the home page. Saving a label answers it.">⚑ flagged${v.flag_note ? `: “${esc(v.flag_note)}”` : ""}</span>` : ""}
         ${v.quiet ? '<span class="chip alt" title="The frame picker saw no movement in the clip, so LM Studio was skipped">nothing moved</span>' : ""}
+        ${v.triage === "sample" && !v.label ? '<span class="chip alt" title="A filed Empty visit picked back for review as a training negative, from a time of day with few confirmed Empty visits">Empty sample</span>' : ""}
+        ${v.triage === "filed" && !v.label ? '<span class="chip alt" title="Every signal called this visit Empty, so it skipped To review">filed Empty</span>' : ""}
         ${v.error ? `<span class="meta err">${esc(v.error)}</span>` : ""}
         ${v.label ? `<span class="chip label">✓ ${esc(v.label.species)}${(v.label.also || []).length ? " + " + esc(v.label.also.join(", ")) : ""}</span>` : ""}
         <span class="chip alt countonly-chip" title="Counted, but its frames are not training data" ${v.label && !v._train ? "" : "hidden"}>count only</span>
@@ -312,6 +183,18 @@ const Review = {
         ${v.clip_href ? `<a class="meta clip" href="${BASE}${esc(v.clip_href)}" target="_blank" title="Play the clip (Save as keeps this name)">▶ ${esc(v.clip_name)}</a>` : ""}</div>
       ${preds}
       <div class="frames">${frames || '<span class="msg">No frames yet.</span>'}</div>
+      ${v.clip && v.clip_href ? `<div class="picker">
+        <button type="button" class="btn pickopen" aria-expanded="false" title="Play the clip here and pick the exact moment to use as a frame">🎞 Pick a frame from the clip</button>
+        <div class="player" hidden>
+          <video controls playsinline muted preload="none"></video>
+          <div class="pbtns">
+            <button type="button" class="btn" data-d="-1" title="Back 1 s">−1 s</button>
+            <button type="button" class="btn" data-d="-0.1" title="Back about one frame">−0.1</button>
+            <span class="ptime" aria-live="polite">0.00 s</span>
+            <button type="button" class="btn" data-d="0.1" title="Forward about one frame">+0.1</button>
+            <button type="button" class="btn" data-d="1" title="Forward 1 s">+1 s</button>
+            <button type="button" class="btn primary pickthis" title="Add the frame shown in the player to this visit, ticked">Select this frame</button>
+          </div></div></div>` : ""}
       <div class="actions">
         <input placeholder="Species…" value="${esc(initial)}" aria-label="Species">
         <span class="alsoseen" title="Another species in the visit with no frame of its own, e.g. two birds in one frame. Not used for training.">
@@ -325,6 +208,7 @@ const Review = {
         <button class="btn" data-a="Squirrel">Squirrel (s)</button>
         <button class="btn" data-a="Unknown bird">Unknown bird (u)</button>
         ${v.label ? '<button class="btn" data-a="unlabel">Remove label</button>' : ""}
+        ${v.triage === "filed" && !v.label ? '<button class="btn" data-a="unfile" title="Not empty, or worth a look: put it in To review">Back to review</button>' : ""}
         ${v.label && v.check ? '<button class="btn" data-a="keep" title="Your label is right (c)">Keep ✓ (c)</button>' : ""}
         <button class="btn" data-a="${v.excluded ? "restore" : "exclude"}" title="${v.excluded ? "Use this visit again" : "Not a real visit: keep it out of counts, eBird and training"}">${v.excluded ? "Restore" : "Exclude"}</button>
         <span class="msg"></span>
@@ -336,6 +220,11 @@ const Review = {
     $$(".frame .regrab", el).forEach((b) => b.addEventListener("click", (e) => {
       e.stopPropagation(); this.regrab(v, el, +b.closest(".frame").dataset.f);
     }));
+    $$(".frame .step", el).forEach((b) => b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.regrab(v, el, +b.closest(".frame").dataset.f, { step: +b.dataset.step * (e.shiftKey ? 0.2 : 1) });
+    }));
+    this.bindPicker(v, el);
     $$(".frame", el).forEach((fe) => {
       fe.addEventListener("click", (e) => {
         if (e.target.closest(".tagbtn")) { e.stopPropagation(); return this.tagFrame(v, el, +fe.dataset.f); }
@@ -348,7 +237,7 @@ const Review = {
     const input = $(".actions input", el);
     // Attached first: on Enter it puts the highlighted name in the field before the handler below saves it.
     Autocomplete.attach(input, { species: () => this.species, pick: (name) => this.pickSpecies(v, el, name),
-      hints: () => [v.consensus?.species, v.model?.species, v.bioclip?.species, v.rec_species] });
+      hints: () => [v.flag_note, v.consensus?.species, v.model?.species, v.bioclip?.species, v.rec_species] });   // a kid's "Wrong bird?" pick first
     input.addEventListener("change", () => this.pickSpecies(v, el, input.value));
     input.addEventListener("input", () => { v._species = input.value; this.markEdited(v, el); });
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); this.pickSpecies(v, el, input.value); this.save(v, el); } });
@@ -368,6 +257,7 @@ const Review = {
       if (a === "confirm") this.save(v, el);
       else if (a === "unlabel") this.unlabel(v, el);
       else if (a === "keep") this.keep(v, el);
+      else if (a === "unfile") this.unfile(v, el);
       else if (a === "exclude" || a === "restore") this.exclude(v, el, a === "exclude");
       else { this.pickSpecies(v, el, a); }
     }));
@@ -468,12 +358,72 @@ const Review = {
     return Object.fromEntries([...v._fs].filter(([fid]) => v._frames.has(fid)));
   },
 
-  async regrab(v, el, fid) {
+  // The clip player under the frames: step through it, then "Select this frame" adds the frame on screen, ticked.
+  bindPicker(v, el) {
+    const box = $(".picker", el);
+    if (!box) return;
+    const player = $(".player", box), vid = $("video", box), open = $(".pickopen", box), shown = $(".ptime", box);
+    // The time of the frame actually on screen. currentTime can sit between two frames; where the browser
+    // reports the presented frame (requestVideoFrameCallback), use that, so the server cuts the same picture.
+    let onScreen = null;
+    const watch = () => vid.requestVideoFrameCallback((now, meta) => { onScreen = meta.mediaTime; show(); watch(); });
+    const at = () => (onScreen != null && Math.abs(onScreen - vid.currentTime) < 0.25 ? onScreen : vid.currentTime);
+    const show = () => { shown.textContent = (Math.floor(at() * 100 + 1e-6) / 100).toFixed(2) + " s"; };   // as the server rounds
+    open.addEventListener("click", () => {
+      player.hidden = !player.hidden;
+      open.setAttribute("aria-expanded", !player.hidden);
+      if (!player.hidden && !vid.src) {
+        vid.src = BASE + v.clip_href; vid.load();
+        if (vid.requestVideoFrameCallback) watch();
+      }
+      if (player.hidden) vid.pause();
+    });
+    vid.addEventListener("timeupdate", show);
+    vid.addEventListener("seeked", show);
+    $$("[data-d]", box).forEach((b) => b.addEventListener("click", () => {
+      vid.pause();
+      const end = isFinite(vid.duration) ? vid.duration : Infinity;
+      vid.currentTime = Math.min(Math.max(0, at() + +b.dataset.d), end);
+    }));
+    $(".pickthis", box).addEventListener("click", () => { vid.pause(); this.pickFrame(v, el, at()); });
+  },
+
+  async pickFrame(v, el, t) {
+    const msg = $(".msg", el);
+    msg.className = "msg"; msg.textContent = `Adding the frame at ${t.toFixed(2)}s…`;
+    try {
+      const r = await api(`/api/visits/${v.trace_id}/frames`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ t: Math.round(t * 1000) / 1000 }) });
+      const nv = await api(`/api/visits/${v.trace_id}`);
+      const frames = new Set(v._frames); frames.add(r.frame.id);
+      nv._preset = { species: $(".actions input", el).value, frames, fs: new Map(v._fs), also: v._also,
+        count: $(".countin", el)?.value, edited: v._edited || !!v.label, train: v._train };
+      const ne = this.rerender(v, nv, el);
+      const s = r.suggestion;
+      $(".msg", ne).textContent = `Added the frame at ${r.frame.t}s, ticked` +
+        (s ? ` (model: ${s.bird_present ? (s.species || "bird") : (s.other_animal || "no bird")})` : "") +
+        (v.label ? ". Press Update to save it." : ".");
+    } catch (err) { msg.className = "msg err"; msg.textContent = err.message; }
+  },
+
+  rerender(v, nv, el) {
+    const i = this.visits.indexOf(v);
+    this.visits[i] = nv;
+    const ne = this.card(nv, i);
+    el.replaceWith(ne);
+    if (nv._preset.edited) this.markEdited(nv, ne);
+    this.setFocus(i, false);
+    return ne;
+  },
+
+  async regrab(v, el, fid, body = null) {
     const fe = $(`.frame[data-f="${fid}"]`, el);
     const msg = $(".msg", el);
-    fe.classList.add("busy"); msg.className = "msg"; msg.textContent = "Grabbing a different frame…";
+    fe.classList.add("busy"); msg.className = "msg";
+    msg.textContent = body?.step ? `Stepping ${body.step < 0 ? "back" : "forward"} ${Math.abs(body.step)} s…` : "Grabbing a different frame…";
     try {
-      const r = await api(`/api/frames/${fid}/replace`, { method: "POST" });
+      const r = await api(`/api/frames/${fid}/replace`, body ? { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body) } : { method: "POST" });
       const nv = await api(`/api/visits/${v.trace_id}`);
       const frames = new Set([...v._frames].filter((x) => x !== fid));
       if (v._frames.has(fid) || !frames.size) frames.add(r.frame.id);
@@ -623,6 +573,15 @@ const Review = {
     } catch (err) { $(".msg", el).className = "msg err"; $(".msg", el).textContent = err.message; }
   },
 
+  async unfile(v, el) {
+    try {
+      await api(`/api/visits/${v.trace_id}/unfile`, { method: "POST" });
+      v.triage = "kept"; $('button[data-a="unfile"]', el)?.remove();
+      el.classList.add("done"); $(".msg", el).className = "msg"; $(".msg", el).textContent = "Back in To review.";
+      this.counts(); this.setFocus(this.focus + 1);
+    } catch (err) { $(".msg", el).className = "msg err"; $(".msg", el).textContent = err.message; }
+  },
+
   async exclude(v, el, on) {
     try {
       await api(`/api/visits/${v.trace_id}/exclude`, { method: "POST", body: JSON.stringify({ excluded: on }) });
@@ -649,7 +608,7 @@ const Review = {
   },
 
   key(e) {
-    if (e.target.tagName === "INPUT" || e.ctrlKey || e.metaKey || !lightbox.hidden) return;
+    if (e.target.tagName === "INPUT" || e.target.tagName === "VIDEO" || e.ctrlKey || e.metaKey || !lightbox.hidden) return;
     const el = $$(".visit")[this.focus];
     const v = this.visits[this.focus];
     if (!el || !v) return;
@@ -779,6 +738,7 @@ async function statusPage() {
     ["To review", v.prelabelled || 0], ["Waiting for frames/model", (v.new || 0) + (v.frames || 0)], ["Failed", v.failed || 0],
     ["MQTT", s.collector.mqtt, true], ["Clips fetched", s.collector.clips],
     ["LM Studio", s.prelabel.lmstudio, true], ["Seconds per frame", s.prelabel.seconds_per_frame ?? "–"],
+    ["Empty visits filed", s.triage.on ? `${s.triage.filed} (${s.triage.per_day} a day back to review)` : "off", true],
     ["Empty clips deleted", s.retention.empty_clip_days ? `${s.retention.clips_removed} (after ${s.retention.empty_clip_days} days)` : "off", true],
     ["NAS free", s.disk ? `${s.disk.free_gb} GB` : "–"],
   ].map(([k, val, small]) => `<div class="card"><div class="k">${k}</div><div class="v ${small ? "small" : ""}">${esc(val)}</div></div>`).join("");

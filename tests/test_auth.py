@@ -97,9 +97,50 @@ def test_public_day_lists_bird_clips_newest_first():
     assert "Mystery bird" not in d["about"]
 
 
+def test_public_day_shows_visits_without_a_clip():
+    """Most visits have no clip when the camera bridge can't fetch one. Home still shows them (with their snapshot)
+    so its count matches the gallery; only the clip link is missing."""
+    when = datetime.now().replace(hour=0, minute=0, second=3, microsecond=0)
+    trace = "kid-noclip"
+    main.db.upsert_visit({"trace_id": trace, "serial": "cam", "timestamp": when.timestamp(), "time": when.isoformat()})
+    p = settings.image_dir / "visits" / trace
+    p.mkdir(parents=True, exist_ok=True)
+    (p / "snap.jpg").write_bytes(b"snapshot")
+    main.db.add_frame(trace, "snapshot", f"visits/{trace}/snap.jpg", f"visits/{trace}/snap.jpg", None, None, None, None)
+    main.db.set_visit(trace, rec_species="Blue Jay", rec_source="model", rec_at=1)
+    main.db.set_label(trace, "Black-capped Chickadee", [], None, "confirmed")
+    c = TestClient(main.app)
+    d = c.get(f"/api/public/day?day={when.date().isoformat()}").json()
+    mine = [v for v in d["visits"] if v["trace_id"] == trace]
+    assert len(mine) == 1 and mine[0]["species"] == "Black-capped Chickadee"
+    assert mine[0]["clip"] is None and mine[0]["poster"] == f"/img/visits/{trace}/snap.jpg"
+    assert d["counts"]["Black-capped Chickadee"] >= 1
+    assert c.get(mine[0]["poster"]).status_code == 200          # its picture is public
+    assert c.get(f"/clips/{trace}/x.mp4").status_code == 404     # there is no clip to play
+
+
 def test_pages_carry_the_theme_script_and_location():
     c = TestClient(main.app)
     for path in ("/", "/login", "/admin/model"):
         t = c.get(path).text
         assert "/static/theme.js" in t and f'data-lat="{settings.sun_lat}"' in t and 'id="theme-toggle"' in t or path == "/login"
     assert c.get("/static/theme.js").status_code == 200
+
+
+def test_kids_wrong_bird_uses_the_review_species_picker():
+    """The kids' "Wrong bird?" box offers the same species autocomplete as Review, from a public list that holds
+    names and seasons only (no counts or labels: that page needs no login)."""
+    secure()
+    c = TestClient(main.app)
+    kids = c.get("/").text
+    assert kids.index("/static/species-ac.js") < kids.index("/static/kids.js")
+    assert c.get("/static/species-ac.js").status_code == 200
+    teardown_function(None)
+    review = c.get("/admin").text
+    assert review.index("/static/species-ac.js") < review.index("/static/app.js")
+    secure()
+    sp = c.get("/api/public/species")
+    assert sp.status_code == 200
+    names = {s["name"]: s for s in sp.json()}
+    assert "Black-capped Chickadee" in names
+    assert set(names["Black-capped Chickadee"]) == {"name", "scientific", "kind", "season", "season_text"}

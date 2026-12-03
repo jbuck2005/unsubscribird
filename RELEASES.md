@@ -15,6 +15,52 @@ How versions move:
 
 ---
 
+## 0.31.0 — 2026-12-03
+
+The first release with an outside contribution: clips from a Home Assistant that only answers HTTPS. It also brings
+a way to choose a bird's picture in the collection book, exact frame picking on Review, fewer Empty visits to
+review, and a home page that shows every visit of the day.
+
+**🎉 Thank you, [@sh4dgun](https://github.com/sh4dgun)!** This release carries the project's first pull request
+from outside, [#75](https://github.com/jbuck2005/unsubscribird/pull/75), which landed as
+[#76](https://github.com/jbuck2005/unsubscribird/pull/76). They found that a Home Assistant on HTTPS refused every
+clip, a gap I had missed, and sent the fix with thorough tests. Thank you for making this a better project.
+
+**New in this release**
+
+- **Clips from a Home Assistant on HTTPS** (by @sh4dgun). The add-on always fetched clips from
+  `http://homeassistant:8123`, so on a Home Assistant that only answers HTTPS every clip failed and visits fell
+  back to the small snapshot. Two new add-on options: **Home Assistant address for clips** (`ha_url`) and **Home
+  Assistant CA certificate** (`ha_ca_cert`, the PEM of your own CA, pasted). In Docker, `UNSUB_HA_CA_CERT` names a
+  PEM file. Leave both empty and nothing changes.
+- **Collection book: choose a bird's picture.** When the station picks the wrong frame, log in and press 🖼 on the
+  bird's sticker, then tap the frame you want. It becomes the bird's picture in the book, on its card and on that
+  visit's home page tile. **Automatic** goes back to the station's pick.
+- **Review: pick the exact frame.** ◀ and ▶ beside each frame step 1 s back or forward in the clip (Shift+click:
+  0.2 s), and **🎞 Pick a frame from the clip** lets you scrub to the frame you want. Made for very short visits.
+- **Fewer Empty visits to review.** Visits that every signal calls Empty go to a new **Filed Empty** queue instead
+  of To review. A few each morning come back as training negatives. Settings can turn this off.
+- **Home shows every visit of the day.** Visits without a clip now show too, with their best frame as a picture,
+  and count on the chips, the cards and the collection book.
+- **"Wrong bird?" names the bird.** The box on the home page offers the same species autocomplete as Review.
+- **Pin the models** (optional): `UNSUB_OWL_REVISION` and `UNSUB_BIOCLIP_REVISION` fix each model to a Hugging
+  Face commit.
+
+**Fixed and hardened**
+
+- After logging in you only ever go to a page on this site, and wrong passwords are limited to 10 per address in
+  5 minutes. The public "Wrong bird?" button is limited to 30 flags per address an hour.
+- Newer libraries: fastapi, uvicorn, pydantic, numpy, python-multipart and transformers.
+- A contributor guide, a security policy with private reporting, and issue and pull request templates.
+
+**Not yet proven**
+
+- **HTTPS clips** have run on my own station for only 2 real visits so far. The one-day check is due tomorrow.
+- **Pasting the CA certificate in the add-on options** is covered by tests only. It hasn't been tried in a real
+  Home Assistant add-on yet. If it doesn't work for you, please open an issue.
+
+---
+
 ## 0.30.0 — 2026-11-17
 
 A small release of fixes you see on the pages: better training frames on Review, pages that refresh properly on

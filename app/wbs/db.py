@@ -137,9 +137,14 @@ class DB:
                              ("clip_cut", "REAL"),    # 0.15.1: seconds cut from the clip's start (NULL = not yet)
                              ("clip_removed", "REAL"),    # 0.22: when retention deleted the clip (Empty visits)
                              ("flagged", "REAL"), ("flag_note", "TEXT"),   # 0.29: "Wrong bird?" on the home page
-                             ("clip_bytes", "INTEGER")):   # 0.29: size of the clip as downloaded, before the cut
+                             ("clip_bytes", "INTEGER"),   # 0.29: size of the clip as downloaded, before the cut
+                             # 0.31: sure Empty visits kept out of To review (triage.py): filed, sample or kept
+                             ("triage", "TEXT"), ("triaged", "REAL")):
                 if col not in vcols:  # 0.5: live recognition result published to Home Assistant
                     c.execute(f"ALTER TABLE visits ADD COLUMN {col} {typ}")
+            scols = {r[1] for r in c.execute("PRAGMA table_info(species)")}
+            if "portrait_frame" not in scols:   # 0.31: the frame a person chose as the species' picture
+                c.execute("ALTER TABLE species ADD COLUMN portrait_frame INTEGER")
             if not c.execute("SELECT 1 FROM species LIMIT 1").fetchone():
                 c.executemany("INSERT INTO species(name, scientific, kind, note) VALUES (?,?,?,?)",
                               [(n, s, "other", note) for n, s, note in NON_BIRD] +

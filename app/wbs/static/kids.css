@@ -64,7 +64,7 @@ body { transition: background-color .6s ease, color .6s ease; }
 .tile { position: relative; border-radius: 22px; overflow: hidden; background: var(--panel); box-shadow: var(--shadow);
   cursor: pointer; transition: transform .15s ease; }
 .tile:hover { transform: translateY(-3px) scale(1.01); }
-.tile video { display: block; width: 100%; aspect-ratio: 16/9; object-fit: cover; background: #000; }
+.tile video, .tile img.still { display: block; width: 100%; aspect-ratio: 16/9; object-fit: cover; background: #000; }
 .tile .label { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 14px;
   font-weight: 700; }
 .tile .label .time { color: var(--muted); font-weight: 600; font-size: 15px; white-space: nowrap; }
@@ -79,6 +79,25 @@ a.sticker:hover, a.sticker:focus-visible { transform: translateY(-3px) rotate(-1
 .sticker .q { display: grid; place-items: center; font: 800 56px "Montserrat", "Inter", sans-serif; color: var(--muted); }
 .sticker .name { font-weight: 700; margin-top: 8px; }
 .sticker .when { color: var(--muted); font-size: 14px; }
+.sticker { position: relative; }
+.pick-btn { position: absolute; top: 16px; right: 16px; z-index: 1; border: 0; cursor: pointer; font-size: 18px;
+  width: 38px; height: 38px; border-radius: 999px; background: var(--panel); color: var(--text); box-shadow: var(--shadow);
+  opacity: .85; }
+.pick-btn:hover, .pick-btn:focus-visible { opacity: 1; outline: 2px solid var(--hover); }
+.picker { align-items: flex-start; overflow-y: auto; }
+.pick-box { background: var(--bg); color: var(--text); border-radius: 22px; padding: 16px; width: min(960px, 100%);
+  margin: auto 0; }
+.pick-head { display: flex; align-items: center; gap: 10px; }
+.pick-head h2 { flex: 1; margin: 0; font: 800 20px "Montserrat", "Inter", sans-serif; }
+.picker .pick-head .close { position: static; border: 0; cursor: pointer; font-size: 20px; background: var(--panel);
+  color: var(--text); border-radius: 999px; width: 40px; height: 40px; }
+.pick-msg { color: var(--muted); margin: 8px 0 12px; }
+.pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.pick-frame { padding: 0; border: 3px solid transparent; border-radius: 14px; overflow: hidden; cursor: pointer;
+  background: var(--panel); }
+.pick-frame img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+.pick-frame:hover, .pick-frame:focus-visible { border-color: var(--hover); outline: none; }
+.pick-frame.on { border-color: var(--cta); }
 .sticker.blank { opacity: .55; box-shadow: none; border: 2px dashed var(--muted); background: transparent; }
 .kids-bar .back { color: var(--accent); font-weight: 700; text-decoration: none; }
 .book-link { color: var(--muted); text-decoration: none; font-size: 26px; padding: 6px 10px; border-radius: 999px; }
@@ -132,7 +151,9 @@ a.sticker:hover, a.sticker:focus-visible { transform: translateY(-3px) rotate(-1
   .v-body { flex-direction: column; justify-content: flex-start; overflow-y: auto; max-height: 92vh; }
   .bird-card { flex: none; width: min(420px, 86vw); max-height: none; }
 }
-.viewer video { width: 100%; max-height: 80vh; border-radius: 16px; background: #000; display: block; }
+.viewer video, .viewer #v-photo { width: 100%; max-height: 80vh; border-radius: 16px; background: #000; display: block;
+  object-fit: contain; }
+.viewer video[hidden], .viewer #v-photo[hidden] { display: none; }
 .viewer figcaption { color: #fff; text-align: center; font-size: 22px; font-weight: 700; margin-top: 12px; }
 .viewer figcaption #v-time, .viewer figcaption #v-count { color: #b8c7d6; font-weight: 600; font-size: 18px; margin-left: 8px; }
 .viewer .nav, .viewer .close { border: 0; cursor: pointer; color: #fff; background: rgba(255,255,255,.14); border-radius: 999px;
@@ -150,3 +171,17 @@ a.sticker:hover, a.sticker:focus-visible { transform: translateY(-3px) rotate(-1
   .viewer figure { max-width: 100%; }
 }
 .wordmark .un { color: var(--brand-un); } .wordmark .sub { color: var(--brand-sub); } .wordmark .bird { color: var(--brand-bird); }
+
+/* Species picker on "Wrong bird?" (species-ac.js, shared with the review page): above the big player. */
+.ac { position: fixed; z-index: 20; margin: 0; padding: 4px 0; list-style: none; max-height: 260px; overflow-y: auto;
+  max-width: min(440px, calc(100vw - 32px)); background: var(--panel); color: var(--text); border-radius: 10px;
+  box-shadow: var(--shadow); font-size: 16px; text-align: left; }
+.ac[hidden] { display: none; }
+.ac li { display: flex; align-items: baseline; gap: 8px; padding: 7px 12px; cursor: pointer; }
+.ac li i { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ac li small { margin-left: auto; color: var(--muted); padding-left: 8px; }
+.ac li b { color: var(--accent); }
+.ac li:hover { background: var(--accent-soft); }
+.ac li.on { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.ac li.unlikely span { opacity: .7; }
+.ac li.none { color: var(--muted); cursor: default; }
