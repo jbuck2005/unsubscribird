@@ -57,7 +57,7 @@ You can also use Docker. See [Tests](README.md#tests) in the README. CI also run
   merged as a single commit under the maintainer's name, with a message like "Based on #123 by @you". You're
   credited in that commit and in the README's Contributors section. Your own commit messages and trailers
   aren't kept.
-- **No AI attribution.** Using AI tools is fine, but remove `Co-Authored-By` trailers for AI tools and
+- **No AI attribution.** Using AI tools is fine, but remove AI co-author trailers and
   "Generated with" lines. They can't be merged. You're responsible for every line you submit.
 
 ## Style
