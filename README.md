@@ -324,6 +324,12 @@ image, and run entirely on your computer: nothing is sent to them over the netwo
 ```
 </details>
 
+## Contributors
+
+🎉 Thank you to [@sh4dgun](https://github.com/sh4dgun), who sent the project's first outside pull request,
+[#75](https://github.com/jbuck2005/unsubscribird/pull/75) (December 2026): downloading clips from a Home Assistant
+that only answers HTTPS. It landed in [#76](https://github.com/jbuck2005/unsubscribird/pull/76).
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE). The models it downloads have their own licences: BioCLIP 2 (MIT) and OWL-ViT (Apache 2.0).
