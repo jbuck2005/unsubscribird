@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.31.0
 
 * **Clips from a Home Assistant on HTTPS.** The add-on always fetched clips from `http://homeassistant:8123`,
   so on a Home Assistant that only answers HTTPS (or on another port) every clip failed and visits fell back to
@@ -44,6 +44,10 @@
 * CI installs only the packages the unit tests need. The real models still run in the Docker build check.
 * Releases: the drafted GitHub Release takes its notes from the version's story in `RELEASES.md`, joined into one
   line per item so GitHub shows it without stray line breaks. The changelog section is used if there is no story.
+* Newer libraries: fastapi 0.165, uvicorn 0.55, pydantic 2.14.4, numpy 2.5.5, python-multipart 0.0.34 and
+  transformers 5.24.
+* Contributor guide (CONTRIBUTING.md), security policy with private reporting (SECURITY.md), code of conduct, and
+  issue and pull request templates.
 
 ## 0.30.0
 
