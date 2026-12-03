@@ -5,27 +5,39 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
-## 2026-12-03: Review of outside PR #75 (clips from an HTTPS Home Assistant)
+> ## 🎉 2026-12-03: My first outside contribution! 🎉
+>
+> **Today un-subscribird got its first pull request from someone outside the project: #75 by @sh4dgun.**
+>
+> They run both the bridge and un-subscribird, hit a real problem I had missed, and sent a clean fix with
+> thorough tests, including a real local HTTPS server with its own throwaway CA. Clips could only ever be
+> downloaded from `http://homeassistant:8123`, so a Home Assistant that only answers HTTPS refused every clip
+> and visits fell back to the small snapshot. That was an oversight on my part, and they found it and fixed it.
+>
+> Thank you, @sh4dgun. This one means a lot to me. 🐦
 
-**Changed:** Nothing merged. #75 is the first PR from someone outside the project. It adds two add-on options:
-`ha_url` (where clips are downloaded from; empty = today's `http://homeassistant:8123`) and `ha_ca_cert` (a pasted
-home-CA certificate, written to `/data/ha_ca.pem` and used only to verify the clip download). Docker gets
-`UNSUB_HA_CA_CERT`. It targets edge from `dev/ha-url-https`, no workflow changes, no token sent to the new address.
+## 2026-12-03: HTTPS clip downloads from Home Assistant (#75, landed as #76)
 
-**Status:** Locally 283 tests pass. CI has not run: GitHub is holding the runs for my approval (first-time
-contributor). One real bug: the CA is set on the session (`Session.verify`), and `requests` lets
-`REQUESTS_CA_BUNDLE` / `CURL_CA_BUNDLE` override that, so with those set the pasted CA is ignored. Fix: pass
-`verify=` on each clip `get`. Also unknown: whether my edge updater deploys a squash commit whose author is the
-contributor rather than me.
+**Changed:** #76 is squash-merged into edge. It's #75 with one fix on top, and @sh4dgun is credited in the
+changelog and the commit. I closed #75 with thanks. What it adds:
+- Add-on option `ha_url`: where clips are downloaded from. Empty means today's `http://homeassistant:8123`.
+- Add-on option `ha_ca_cert`: a pasted home-CA certificate, rebuilt from a one-line paste, written to
+  `/data/ha_ca.pem` and used only to verify clip downloads. Anything that isn't a certificate is dropped and
+  never logged.
+- Docker: `UNSUB_HA_CA_CERT` names a PEM file, and the compose file now also passes `UNSUB_HA_API_URL`.
+- Both empty means no change.
 
-**Update, same day:** I took #75 into #76 on my own branch with the per-request `verify=` fix (and the compose
-file now passes `UNSUB_HA_API_URL`), closed #75 with thanks, and credited the contributor. A separate security
-review found nothing blocking. #76 is squash-merged into edge. For a real test I put a small Caddy HTTPS proxy
-(its own CA, only `/local/*` passed through) next to the station; the station can reach it with the CA.
+My fix: #75 set the CA on the session (`Session.verify`), and `requests` lets `REQUESTS_CA_BUNDLE` /
+`CURL_CA_BUNDLE` override that, so with either set the pasted CA was ignored. Clip downloads now pass `verify=` on
+each request, and the real-HTTPS test runs with both variables set.
 
-**Next:** Edit the station's stack: add `UNSUB_HA_CA_CERT` and `UNSUB_HA_API_URL` to the compose environment,
-point `UNSUB_HA_URL` at the proxy, `UNSUB_HA_CA_CERT=/data/ha_ca.pem`, and `UNSUB_HA_API_URL` at Home
-Assistant's own /api. Then watch real visits get full clips. Not proven until that's run for a day.
+**Status:** 283 tests pass and ruff is clean. A separate security review found nothing blocking. For a real test I
+put a small HTTPS proxy (its own CA, only `/local/*` passed through) next to my edge station, and the station can
+reach it with the CA. Not proven on the station yet.
+
+**Next:** Edit my station's stack: point `UNSUB_HA_URL` at the proxy, set `UNSUB_HA_CA_CERT=/data/ha_ca.pem`, and
+point `UNSUB_HA_API_URL` at Home Assistant's own /api. Then watch real visits get full clips. Not proven until it
+has run for a day.
 
 ---
 
