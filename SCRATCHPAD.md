@@ -55,6 +55,12 @@ and the home page tile follow.
 
 ---
 
+## 2026-12-04: HTTPS clips (#76) proven on my Docker station
+
+About 25 hours fetching clips over HTTPS through a test proxy with its own home CA: 26 of 26 visits got full clips, no failures, temperature readings unbroken, and it held across an edge image update. Still tests-only: pasting the CA into the add-on options box. Next: decide whether to keep the test proxy or switch back to plain HTTP.
+
+---
+
 ## 2026-11-28: Bird name autocomplete on the kids' Wrong bird? (#72)
 
 **Changed:** The Wrong bird? box on the home page was a plain text field. #72 gives it the same species picker as
