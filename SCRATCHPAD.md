@@ -5,6 +5,12 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-04: HTTPS clips (#76) proven on my Docker station
+
+About 25 hours fetching clips over HTTPS through a test proxy with its own home CA: 26 of 26 visits got full clips, no failures, temperature readings unbroken, and it held across an edge image update. Still tests-only: pasting the CA into the add-on options box. Next: decide whether to keep the test proxy or switch back to plain HTTP.
+
+---
+
 > ## 🎉 2026-12-03: My first outside contribution! 🎉
 >
 > **Today un-subscribird got its first pull request from someone outside the project: #75 by @sh4dgun.**
@@ -52,12 +58,6 @@ and on that visit's home page tile. Automatic goes back to the station's pick. S
 
 **Next:** Once edge deploys, open the collection book logged in, fix the Purple Finch picture, and check the card
 and the home page tile follow.
-
----
-
-## 2026-12-04: HTTPS clips (#76) proven on my Docker station
-
-About 25 hours fetching clips over HTTPS through a test proxy with its own home CA: 26 of 26 visits got full clips, no failures, temperature readings unbroken, and it held across an edge image update. Still tests-only: pasting the CA into the add-on options box. Next: decide whether to keep the test proxy or switch back to plain HTTP.
 
 ---
 
