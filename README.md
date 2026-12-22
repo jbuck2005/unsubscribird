@@ -324,6 +324,12 @@ image, and run entirely on your computer: nothing is sent to them over the netwo
 ```
 </details>
 
+## Security
+
+A review on 2026-12-22 found that un-subscribird is **not affected** by CVE-2026-145808. The flaw is in part of the
+Hugging Face Transformers library (before 5.25.0), its `transformers serve` model server, which this project never
+starts. Details, and how to report a problem privately, are in [SECURITY.md](SECURITY.md).
+
 ## Contributors
 
 Help is welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) for how to run the tests and send a pull request (into

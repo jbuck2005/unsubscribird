@@ -22,6 +22,14 @@ credited in the release notes.
 
 Only the latest release (`main`) and the current `edge` build get fixes.
 
+## Reviewed advisories
+
+**CVE-2026-145808 (Hugging Face Transformers before 5.25.0): not affected.** Reviewed 2026-12-22. Some releases of
+this project include an affected version of the library, so a dependency scanner may flag it. The flaw is in the
+model server that the `transformers serve` command starts. Nothing in this project starts that server: not the app,
+the Docker image, the compose file or the Home Assistant add-on. The app only uses the library to load the OWL-ViT
+bird detector inside its own process. This doesn't cover a `transformers serve` that you run yourself.
+
 ## Scope
 
 In scope: the web app, the Docker image and compose file, the Home Assistant add-on, and how they store and serve
