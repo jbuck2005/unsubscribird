@@ -69,6 +69,7 @@ services:
       # Settings (/admin) login; without it the Settings area stays locked
       UNSUB_ADMIN_PASSWORD: ${UNSUB_ADMIN_PASSWORD:-${WBS_ADMIN_PASSWORD:-}}
       UNSUB_ALLOWED_HOSTS: ${UNSUB_ALLOWED_HOSTS:-${WBS_ALLOWED_HOSTS:-}}
+      UNSUB_PUBLIC_FOOTAGE: ${UNSUB_PUBLIC_FOOTAGE:-${WBS_PUBLIC_FOOTAGE:-recognised}}
     ports:
       - "${UNSUB_PORT:-${WBS_PORT:-8095}}:8095"
     volumes:

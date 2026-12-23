@@ -171,7 +171,15 @@ sticker for every bird found this year, and blanks for the ones on your species 
   which beats the default in `config.py`, so `.env` is the starting value and the fallback ("↺ default", or a lost
   database); the page doesn't write to it. Passwords and server addresses are only in `.env`.
 
-Everything that changes data needs the login. Clips, frames and `/api/public/*` are public only for visits the kids' page shows; excluded and unconfirmed ones need the login. The app answers only to `UNSUB_HOST`, `UNSUB_PUBLIC_URL`'s host, localhost and `UNSUB_ALLOWED_HOSTS`. Old links redirect
+Everything that changes data needs the login, and has to come from one of the station's own pages: a change sent
+by a page on another site is refused (a proxy that doesn't pass the browser's `Host` on, as the example below
+does, needs `UNSUB_PUBLIC_URL` set to the address people use). Clips, frames and `/api/public/*` are public only for visits the kids' page shows; excluded and unconfirmed ones need the login.
+**Shown without a login** (Settings, or `UNSUB_PUBLIC_FOOTAGE`) says which visits those are: *recognised* (the
+default: as soon as the station names a bird from the species list, before anyone has looked, so a clip of a
+person the model took for a bird would show too), *confirmed* (only visits you have labelled) or *login* (nothing:
+the kids' page asks for the password as well, and so do Home Assistant's links to the pictures).
+Changing `UNSUB_ADMIN_PASSWORD` logs every device out. Wrong passwords are limited to 10 in 5 minutes per
+address; behind a reverse proxy every visitor has the proxy's address, so they share that limit. The app answers only to `UNSUB_HOST`, `UNSUB_PUBLIC_URL`'s host, localhost and `UNSUB_ALLOWED_HOSTS`. Old links redirect
 (`/?visit=` to `/admin?visit=`, `/gallery` to the kids' page, `/dataset` and so on to `/admin/...`).
 
 All pages are light from sunrise to sunset at `UNSUB_LAT`/`UNSUB_LON` (default Ottawa) and dark otherwise, worked out in

@@ -11,6 +11,7 @@ from __future__ import annotations
 import bisect
 import json
 import logging
+import re
 import threading
 import time
 from collections import Counter
@@ -18,6 +19,8 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import requests
+
+from .prefs import ENTITY_ID
 
 from .db import DB
 
@@ -151,6 +154,8 @@ class WeatherSampler:
         entity = (self.s.temp_sensor or "").strip()
         if not entity or not self.token:
             return None
+        if not re.fullmatch(ENTITY_ID, entity):     # it goes into the address of the API call
+            raise ValueError("the temperature sensor is not an entity id (like sensor.outdoor_temperature)")
         r = self.http.get(f"{self.api_url}/states/{entity}", headers={"Authorization": f"Bearer {self.token}"},
                           timeout=10, allow_redirects=False)
         r.raise_for_status()
