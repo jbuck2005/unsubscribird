@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import time
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,6 +24,10 @@ class Pref:
     max: float | None = None
     choices: tuple[tuple[str, str], ...] = ()
     unit: str = ""
+    pattern: str = ""             # str only: a regular expression the whole value must match
+
+
+ENTITY_ID = r"[a-z0-9_]+\.[a-z0-9_]+"   # a Home Assistant entity id: domain.object_id
 
 
 PREFS = (
@@ -33,6 +38,12 @@ PREFS = (
     Pref("theme_default", "Kids' page", "Light or dark",
          "For all pages. Auto follows the sun. The ☀️/🌙 button still overrides it on a device.", "choice",
          choices=(("auto", "Auto (sunrise to sunset)"), ("light", "Always light"), ("dark", "Always dark"))),
+    Pref("public_footage", "Kids' page", "Shown without a login",
+         "Recognised: a visit's clip and pictures show as soon as the station names a bird from the species list, "
+         "before anyone has looked. Confirmed: only visits you have labelled. Login: nothing, the kids' page asks "
+         "for the password too (Home Assistant's pictures of the latest bird then need it as well).", "choice",
+         choices=(("recognised", "Recognised visits"), ("confirmed", "Confirmed visits only"),
+                  ("login", "Nothing (login for every page)"))),
     Pref("clip_skip_s", "Clips and frames", "Cut from the start of each clip",
          "Removes the camera's dark wake-up, at the first keyframe at or after this time (keyframes are 2 s apart). "
          "New clips only: clips already cut stay as they are. 0 = no cut.", "float", 0, 10, unit="s"),
@@ -74,7 +85,8 @@ PREFS = (
     Pref("auto_train_min_new", "Training", "New labels needed", "Skip the retrain with fewer than this.", "int", 1, 1000),
     Pref("temp_sensor", "Patterns", "Temperature sensor",
          "A Home Assistant sensor or weather entity, e.g. sensor.outdoor_temperature, sampled every 10 minutes "
-         "for the Patterns page. Empty = off. With Docker it also needs UNSUB_HA_TOKEN.", "str"),
+         "for the Patterns page. Empty = off. With Docker it also needs UNSUB_HA_TOKEN.", "str",
+         pattern=ENTITY_ID),
     Pref("feeder_quiet_h", "Patterns", "Feeder quiet after",
          "No birds for this long, when those hours are usually busy, turns on Home Assistant's Feeder quiet "
          "sensor (maybe empty). 0 = off.", "float", 0, 24, unit=" h"),
@@ -106,6 +118,8 @@ def clean(p: Pref, value: Any) -> Any:
         text = str(value).strip()
         if not text or len(text) > 200:
             raise ValueError(f"{p.label}: must be 1-200 characters")
+        if p.pattern and not re.fullmatch(p.pattern, text):
+            raise ValueError(f"{p.label}: not in the expected form")
         return text
     try:
         if isinstance(value, bool):

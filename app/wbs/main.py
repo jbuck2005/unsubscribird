@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import re
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, Form, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
@@ -133,12 +133,71 @@ class HostCheck(TrustedHostMiddleware):
         await super().__call__(scope, receive, send)
 
 
+SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+
+
+def _netloc(value: str) -> str:
+    """host[:port] of an address or a Host header, lower case, without the scheme's own port."""
+    parts = urlsplit(value if "//" in value else f"//{value}")
+    try:
+        port = parts.port
+    except ValueError:
+        return ""
+    host = (parts.hostname or "").lower()
+    if not host:
+        return ""
+    if port in (None, {"http": 80, "https": 443}.get(parts.scheme)):
+        return host
+    return f"{host}:{port}"
+
+
+def own_origin(request: Request) -> bool:
+    """Did this request come from one of our own pages? Browsers put the page's address in Origin on every POST,
+    PUT and DELETE. It must be the address the request was sent to (Host, or what a reverse proxy says the
+    browser used) or UNSUB_PUBLIC_URL, port included: another web app on the same computer is another site.
+    No Origin = not a browser page (curl, Home Assistant, a script), which carries no one's login cookie by
+    accident."""
+    origin = request.headers.get("origin")
+    if origin is None:
+        return True
+    parts = urlsplit(origin)
+    sent_to = {_netloc(f"{parts.scheme}://{h}") for h in (request.headers.get("host"),
+                                                         request.headers.get("x-forwarded-host")) if h}
+    sent_to.add(_netloc(settings.public_url))
+    mine = _netloc(origin)
+    return bool(mine) and mine in sent_to
+
+
+def security_headers() -> dict[str, str]:
+    """Sent with every answer. Pages load only this site's own scripts, styles, pictures and clips, and may be
+    framed only by this site and by Home Assistant (a dashboard card)."""
+    ha = urlsplit(settings.ha_url)
+    frames = "'self'" + (f" {ha.scheme}://{ha.netloc}" if ha.scheme in ("http", "https") and ha.netloc else "")
+    return {
+        "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                                   "img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; "
+                                   f"base-uri 'self'; form-action 'self'; frame-ancestors {frames}",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "same-origin",
+    }
+
+
 @app.middleware("http")
 async def require_login(request: Request, call_next):
-    """Settings (/admin) and the private API need a login; the kids' page, clips and pictures don't.
+    """Settings (/admin) and the private API need a login; the kids' page, clips and pictures don't (unless
+    "Shown without a login" is set to nothing). Changes must come from our own pages (own_origin).
     The path comes from the scope, what routing uses: request.url is rebuilt from the client's Host header."""
+    response = await _guarded(request, call_next)
+    for name, value in security_headers().items():
+        response.headers.setdefault(name, value)
+    return response
+
+
+async def _guarded(request: Request, call_next):
     path = request.scope["path"]
-    if auth.is_public(path) or logged_in(request):
+    if request.method not in SAFE_METHODS and not from_ingress(request.scope) and not own_origin(request):
+        return JSONResponse({"detail": "this request came from another site"}, status_code=403)
+    if auth.is_public(path, settings.public_footage == "login") or logged_in(request):
         return await call_next(request)
     if path.startswith("/api/"):
         return JSONResponse({"detail": "login required"}, status_code=401)
@@ -202,10 +261,18 @@ def about_links(names) -> dict[str, dict[str, str]]:
 PUBLIC_VISIT = """v.excluded=0 AND COALESCE(l.species, v.rec_species) != 'Empty'
                   AND (l.species IS NOT NULL OR (v.rec_species IN (SELECT name FROM species)
                                                  AND v.rec_species NOT IN ('Other animal', 'Unknown bird')))"""
+# "Shown without a login" set to confirmed visits only: a person has labelled it, and not as Empty.
+PUBLIC_CONFIRMED = "v.excluded=0 AND l.species IS NOT NULL AND l.species != 'Empty'"
+
+
+def public_where() -> str:
+    """The SQL for a public visit under the current "Shown without a login" setting. With login for every page
+    the visits are the recognised ones too: the login is asked for before any of them is served."""
+    return PUBLIC_CONFIRMED if settings.public_footage == "confirmed" else PUBLIC_VISIT
 
 
 def public_visit(trace_id: str) -> bool:
-    return db.one(f"SELECT 1 FROM visits v LEFT JOIN labels l USING(trace_id) WHERE v.trace_id=? AND {PUBLIC_VISIT}",
+    return db.one(f"SELECT 1 FROM visits v LEFT JOIN labels l USING(trace_id) WHERE v.trace_id=? AND {public_where()}",
                   trace_id) is not None
 
 
@@ -444,7 +511,7 @@ def api_public_day(day: str | None = None, species: str | None = None):
     end = (datetime(d.year, d.month, d.day) + timedelta(days=1)).astimezone().timestamp()
     rows = db.q(f"""SELECT v.*, COALESCE(l.species, v.rec_species) shown, l.also FROM visits v
                     LEFT JOIN labels l USING(trace_id)
-                    WHERE v.ts >= ? AND v.ts < ? AND {PUBLIC_VISIT}
+                    WHERE v.ts >= ? AND v.ts < ? AND {public_where()}
                     ORDER BY v.ts""", start, end)
     also = {r["trace_id"]: [s for s in json.loads(r["also"] or "[]") if s != r["shown"]] for r in rows}
     colours = day_colours([s for r in rows for s in [r["shown"], *also[r["trace_id"]]]])
@@ -498,7 +565,7 @@ def api_public_collection(year: int | None = None):
              if r["name"] != "Unknown bird"}
     rows = db.q(f"""SELECT v.trace_id, v.ts, v.rec_conf, COALESCE(l.species, v.rec_species) shown, l.species labelled,
                            l.also FROM visits v LEFT JOIN labels l USING(trace_id)
-                    WHERE v.ts >= ? AND v.ts < ? AND {PUBLIC_VISIT} ORDER BY v.ts""", start, end)
+                    WHERE v.ts >= ? AND v.ts < ? AND {public_where()} ORDER BY v.ts""", start, end)
     found: dict[str, dict[str, Any]] = {}
     for r in rows:
         for sp in [r["shown"], *[s for s in json.loads(r["also"] or "[]") if s != r["shown"]]]:
@@ -569,7 +636,7 @@ def api_public_species_card(species: str):
         raise HTTPException(404, "not found")
     rows = db.q(f"""SELECT v.trace_id, v.ts, v.rec_conf, COALESCE(l.species, v.rec_species) shown, l.species labelled,
                            l.count, l.also FROM visits v LEFT JOIN labels l USING(trace_id)
-                    WHERE {PUBLIC_VISIT} ORDER BY v.ts""")
+                    WHERE {public_where()} ORDER BY v.ts""")
     mine = [r for r in rows if r["shown"] == species or species in json.loads(r["also"] or "[]")]
     now = datetime.now()
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -584,7 +651,7 @@ def api_public_species_card(species: str):
     hours = Counter(datetime.fromtimestamp(r["ts"]).hour for r in mine if r["ts"] >= now.timestamp() - 90 * 86400)
     most = max([r["count"] or 1 for r in mine if r["shown"] == species] or [0])
     vlm = db.one(f"""SELECT MAX(s.count) n FROM suggestions s JOIN visits v USING(trace_id) LEFT JOIN labels l USING(trace_id)
-                     WHERE {PUBLIC_VISIT} AND s.source='vlm' AND s.bird_present=1 AND LOWER(s.species)=LOWER(?)
+                     WHERE {public_where()} AND s.source='vlm' AND s.bird_present=1 AND LOWER(s.species)=LOWER(?)
                        AND l.count IS NULL""", species)
     most = max(most, min(vlm["n"] or 0, 20))
     totals = Counter()
@@ -628,6 +695,8 @@ def api_public_portrait(trace_id: str, species: str = "", pick: int = 0):
     keeps browsers from showing a cached picture after a person chooses another one."""
     if not public_visit(trace_id):
         raise HTTPException(404, "not found")
+    if species and not db.one("SELECT 1 FROM species WHERE name=?", species):
+        raise HTTPException(404, "not found")     # a made-up name would only fill the cache with new crops
     try:
         jpeg = _portrait(trace_id, species)
     except (OSError, ValueError):
@@ -652,7 +721,7 @@ def portrait_frames(species: str, year: int | None = None) -> list[Any]:
         when = " AND v.ts >= ? AND v.ts < ?"
         args += [datetime(year, 1, 1).astimezone().timestamp(), datetime(year + 1, 1, 1).astimezone().timestamp()]
     visits = db.q(f"""SELECT v.trace_id, v.ts FROM visits v LEFT JOIN labels l USING(trace_id)
-                      WHERE {PUBLIC_VISIT} AND (COALESCE(l.species, v.rec_species) = ?
+                      WHERE {public_where()} AND (COALESCE(l.species, v.rec_species) = ?
                         OR EXISTS (SELECT 1 FROM json_each(COALESCE(l.also, '[]')) WHERE value = ?)){when}
                       ORDER BY v.ts DESC LIMIT 60""", *args)
     out = []
@@ -669,7 +738,7 @@ def portrait_frame_ok(species: str, frame_id: int) -> bool:
     """Can this frame be `species`' picture? A kept frame of a public visit the species is in, not one a person
     marked as another species."""
     f = db.one(f"""SELECT f.trace_id FROM frames f JOIN visits v USING(trace_id) LEFT JOIN labels l USING(trace_id)
-                   WHERE f.id=? AND f.rejected=0 AND {PUBLIC_VISIT} AND (COALESCE(l.species, v.rec_species) = ?
+                   WHERE f.id=? AND f.rejected=0 AND {public_where()} AND (COALESCE(l.species, v.rec_species) = ?
                      OR EXISTS (SELECT 1 FROM json_each(COALESCE(l.also, '[]')) WHERE value = ?))""",
                frame_id, species, species)
     return bool(f) and frame_id not in recognizer.species_frames(f["trace_id"], species)[1]

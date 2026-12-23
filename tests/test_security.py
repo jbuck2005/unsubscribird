@@ -281,3 +281,82 @@ def test_rate_limit_window_slides_and_forgets_clients():
     for i in range(10):
         rl.hit(f"c{i}", now=200)
     assert len(rl._hits) <= 3
+
+
+# ---- what shows without a login, requests from other sites, response headers ---------------------------------
+def _visit(trace, rec_species=None, label=None):
+    main.db.upsert_visit({"trace_id": trace, "timestamp": time.time(), "time": datetime.now().isoformat()})
+    main.db.set_visit(trace, rec_species=rec_species)
+    if label:
+        main.db.set_label(trace, label, [], None, "confirmed", {}, [], train=False)
+
+
+def test_confirmed_only_hides_visits_nobody_has_looked_at(monkeypatch):
+    _visit("pubrec0001", rec_species="Blue Jay")
+    _visit("pubcon0001", rec_species="Blue Jay", label="Blue Jay")
+    assert main.public_visit("pubrec0001") and main.public_visit("pubcon0001")
+    monkeypatch.setattr(settings, "public_footage", "confirmed")
+    assert not main.public_visit("pubrec0001")
+    assert main.public_visit("pubcon0001")
+    shown = [v["trace_id"] for v in TestClient(main.app).get("/api/public/day").json()["visits"]]
+    assert "pubcon0001" in shown and "pubrec0001" not in shown
+
+
+def test_login_for_every_page(monkeypatch):
+    secure()
+    c = TestClient(main.app, follow_redirects=False)
+    assert c.get("/").status_code == 200
+    monkeypatch.setattr(settings, "public_footage", "login")
+    assert c.get("/").status_code == 303 and "/login" in c.get("/").headers["location"]
+    assert c.get("/api/public/day").status_code == 401
+    assert c.get("/clips/x/y.mp4").status_code == 303
+    assert c.get("/login").status_code == 200 and c.get("/healthz").status_code == 200
+    assert c.get("/static/style.css").status_code == 200
+
+
+@pytest.mark.parametrize("headers, ok", [
+    ({}, True),                                                           # curl, Home Assistant, scripts
+    ({"Origin": "http://testserver"}, True),                              # our own page
+    ({"Origin": "http://testserver:8095", "Host": "testserver:8095"}, True),
+    ({"Origin": "https://birds.example", "X-Forwarded-Host": "birds.example"}, True),   # behind a proxy
+    ({"Origin": "http://evil.example"}, False),
+    ({"Origin": "http://testserver:9000"}, False),                        # another app on the same computer
+    ({"Origin": "null"}, False),
+])
+def test_changes_must_come_from_our_own_pages(headers, ok):
+    r = TestClient(main.app).post("/api/visits/nosuchvisit/keep", headers=headers)
+    assert (r.status_code != 403) == ok
+
+
+def test_reading_is_not_held_to_an_origin():
+    assert TestClient(main.app).get("/healthz", headers={"Origin": "http://evil.example"}).status_code == 200
+
+
+def test_every_answer_carries_the_security_headers():
+    c = TestClient(main.app)
+    for path in ("/", "/healthz", "/static/style.css", "/api/nosuch"):
+        h = c.get(path).headers
+        assert "default-src 'self'" in h["content-security-policy"] and "frame-ancestors 'self'" in h["content-security-policy"]
+        assert h["x-content-type-options"] == "nosniff"
+
+
+def test_a_new_password_ends_old_sessions():
+    secure()
+    old = main.auth.make_cookie()
+    assert main.auth.valid(old)
+    os.environ["UNSUB_ADMIN_PASSWORD"] = "another-password"
+    assert not main.auth.valid(old)
+
+
+def test_portrait_refuses_a_made_up_species():
+    _visit("pubpor0001", rec_species="Blue Jay", label="Blue Jay")
+    assert TestClient(main.app).get("/api/public/portrait/pubpor0001?species=No+such+bird").status_code == 404
+
+
+def test_temperature_sensor_must_be_an_entity_id():
+    from wbs import prefs
+    p = prefs.BY_KEY["temp_sensor"]
+    assert prefs.clean(p, "sensor.outdoor_temperature") == "sensor.outdoor_temperature"
+    for bad in ("sensor.x/../../config", "../config", "sensor.x?y=1", "Sensor.Outdoor"):
+        with pytest.raises(ValueError):
+            prefs.clean(p, bad)

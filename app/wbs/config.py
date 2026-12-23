@@ -71,6 +71,9 @@ class Settings:
     # More host names the web app answers to (comma list), besides UNSUB_HOST, public_url's and localhost.
     # Others get a 400.
     extra_hosts: str = field(default_factory=lambda: _env("UNSUB_ALLOWED_HOSTS"))
+    # What shows without a login: recognised = visits with a named species, as soon as the station names one;
+    # confirmed = only visits a person has labelled; login = nothing, the kids' page asks for the password too.
+    public_footage: str = field(default_factory=lambda: _env("UNSUB_PUBLIC_FOOTAGE", "recognised"))
     # Running as a Home Assistant add-on (set by start.py): the HA sidebar (Ingress) opens every page, with HA's
     # own login, for requests from the Supervisor only.
     ingress: bool = field(default_factory=lambda: _env("UNSUB_INGRESS", "false").lower() in ("1", "true", "yes"))
