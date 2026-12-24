@@ -154,6 +154,13 @@ sticker for every bird found this year, and blanks for the ones on your species 
 
 **Settings, http://your-server:8095/admin (login; signed cookie, 30 days).**
 
+* **More than one feeder:** every visit says which feeder it came from, on the kids' page, Review and Gallery, and
+  each has a filter for one feeder or all. Totals stay combined, with the visits per feeder beside them; Home
+  Assistant's *Last bird* and *Last visit* gain a `feeder` attribute and *Species today* a `by_feeder` one. Patterns,
+  the collection book, the eBird checklists and the FeederWatch count are for all feeders together, so they fit
+  feeders at one place. Names come from the camera bridge; give a feeder your own on Settings (it applies to old
+  visits too). With a single feeder none of this shows. A replaced camera counts as a second feeder. Cameras are
+  told apart by serial number, which the pages never show.
 * **Review** (`/admin`): keyboard driven: Enter confirm, `/` species, `e`/`s`/`u` quick labels, `1`-`6` toggle frames,
   `j`/`k` move, `z` zoom. ↻ swaps a blurry frame. Check labels and Exclude clean up the training data.
   Disagree lists visits to review where the trained model and LM Studio name different things. Confirm all skips

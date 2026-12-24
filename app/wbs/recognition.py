@@ -19,6 +19,7 @@ import time
 from datetime import datetime
 from typing import Any, Callable
 
+from . import feeders
 from .config import Settings
 from .db import DB
 from .prelabel import consensus
@@ -275,7 +276,9 @@ class Recognizer:
         self.publish_today()
 
     def payload(self, v, d, model, vlm) -> dict[str, Any]:
+        feeder = feeders.of_visit(self.db, v["serial"])      # only with more than one feeder
         return {"species": d["species"], "confidence": d["confidence"], "source": d["source"], "guess": d["guess"],
+                **({"feeder": feeder["name"]} if feeder else {}),
                 "time": v["time"] or datetime.fromtimestamp(v["ts"]).astimezone().isoformat(),
                 "trace_id": v["trace_id"], "review_url": f"{self.s.public_url}/admin?visit={v['trace_id']}",
                 "model": model, "lmstudio": vlm and {k: vlm[k] for k in ("species", "confidence")},
@@ -349,12 +352,24 @@ class Recognizer:
                    "guess": r["rec_guess"], "trace_id": r["trace_id"], "clip_url": r["clip_url"]}
                   for r in self.db.q("""SELECT * FROM visits WHERE rec_at IS NOT NULL
                                         ORDER BY ts DESC LIMIT 10""")]
-        return {"species": len(birds), "bird_visits": bird_visits,
+        return {"species": len(birds), "bird_visits": bird_visits, **self.by_feeder(start),
                 "recent": recent, "review_base": f"{self.s.public_url}/admin?visit=",
                 "sightings": self.sightings(start),
                 "by_species": dict(sorted(birds.items(), key=lambda kv: -kv[1])),
                 "empty": counts.get("Empty", 0), "uncertain": counts.get(UNCERTAIN, 0),
                 "other_animals": sum(n for s, n in counts.items() if event_type(s) == "other_animal")}
+
+    def by_feeder(self, start: float) -> dict[str, Any]:
+        """Bird visits per feeder since `start`; they add up to bird_visits. Nothing with a single feeder."""
+        names = {f["serial"]: f["name"] for f in feeders.several(self.db)}
+        if not names:
+            return {}
+        out = dict.fromkeys(names.values(), 0)
+        for r in self.db.q("""SELECT serial, rec_species s, COUNT(*) n FROM visits WHERE rec_at IS NOT NULL AND ts >= ?
+                              GROUP BY serial, rec_species""", start):
+            if r["serial"] in names and event_type(r["s"]) == "bird":
+                out[names[r["serial"]]] += r["n"]
+        return {"by_feeder": out}
 
     def sightings(self, start: float) -> list[dict[str, Any]]:
         """Today's non-empty visits, newest first, each with its species' colour for the day."""

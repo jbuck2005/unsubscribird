@@ -25,6 +25,7 @@ from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__, version_label
+from . import feeders
 from . import feederwatch
 from . import patterns
 from . import frames as framelib
@@ -330,7 +331,9 @@ def visit_json(v, index: dict[str, str]) -> dict[str, Any]:
     named = (label["species"] if label else None) or \
         (v["rec_species"] if v["rec_species"] not in (None, "Uncertain") else None) or (cons or {}).get("species")
     clip_name = clip_basename(v, named) + ".mp4" if v["clip"] else None
-    return {**dict(v), "check": dict(check) if check else None, "clip_name": clip_name,
+    # The serial number stays in the database: pages get the feeder's name (feeders.py), if there are several.
+    visit = {k: x for k, x in dict(v).items() if k not in ("serial", "camera")}
+    return {**visit, "feeder": feeders.of_visit(db, v["serial"]), "check": dict(check) if check else None, "clip_name": clip_name,
             "clip_href": f"/clips/{v['trace_id']}/{clip_name}" if clip_name else None,
             "frames": frames, "suggestions": [s for s in sugg if s["source"] in ("vlm", "motion")],
             "consensus": cons, "bioclip": others.get("bioclip"), "model": others.get("model"),
@@ -339,6 +342,19 @@ def visit_json(v, index: dict[str, str]) -> dict[str, Any]:
                        "frame_species": json.loads(label["frame_species"] or "{}"),
                        "also": json.loads(label["also"] or "[]"),
                        "also_seen": json.loads(label["also_seen"] or "[]")} if label else None)}
+
+
+def feeder_filter(feeder: int | None) -> tuple[str, list[Any]]:
+    """SQL (and its arguments) for the visits of one feeder, by its id; nothing for all of them."""
+    return ("", []) if feeder is None else (" AND v.serial=(SELECT serial FROM feeders WHERE id=?)", [feeder])
+
+
+def feeder_counts(rows) -> list[dict[str, Any]]:
+    """Every feeder with its number of visits in `rows`; an empty list with a single feeder."""
+    n: dict[str, int] = {}
+    for r in rows:
+        n[r["serial"]] = n.get(r["serial"], 0) + 1
+    return [{"id": f["id"], "name": f["name"], "visits": n.get(f["serial"], 0)} for f in feeders.several(db)]
 
 
 def review_json(v, index: dict[str, str]) -> dict[str, Any]:
@@ -423,6 +439,34 @@ def api_settings_save(changes: dict[str, Any]):
     except ValueError as err:
         raise HTTPException(400, str(err))
     return {"prefs": prefs.describe()}
+
+
+def feeder_settings() -> dict[str, Any]:
+    return {"feeders": [{k: f[k] for k in ("id", "name", "bridge_name", "own_name")} for f in feeders.several(db)]}
+
+
+@app.get("/api/feeders")
+def api_feeders():
+    """The feeders and their names, for the filters and the Settings page. Empty with a single feeder."""
+    return feeder_settings()
+
+
+class FeederIn(BaseModel):
+    name: str = ""   # empty: back to the camera bridge's name
+
+
+@app.put("/api/feeders/{feeder_id}")
+def api_feeder_rename(feeder_id: int, body: FeederIn):
+    if len(" ".join(body.name.split())) > feeders.MAX_NAME:
+        raise HTTPException(400, f"a feeder's name can be at most {feeders.MAX_NAME} characters")
+    if not feeders.rename(db, feeder_id, body.name):
+        raise HTTPException(404, "no such feeder")
+    if settings.ha_publish:
+        try:
+            recognizer.publish_current()
+        except Exception as err:  # never fail the rename because of MQTT
+            LOG.warning("HA refresh after a feeder rename failed: %s", err)
+    return feeder_settings()
 
 
 @app.get("/admin/patterns", response_class=HTMLResponse)
@@ -515,6 +559,8 @@ def api_public_day(day: str | None = None, species: str | None = None):
                     ORDER BY v.ts""", start, end)
     also = {r["trace_id"]: [s for s in json.loads(r["also"] or "[]") if s != r["shown"]] for r in rows}
     colours = day_colours([s for r in rows for s in [r["shown"], *also[r["trace_id"]]]])
+    by_feeder = feeder_counts(rows)
+    feeder_ids = {f["serial"]: f["id"] for f in feeders.several(db)}
     out, counts = [], {}
     for r in rows:
         name = "Mystery bird" if r["shown"] in ("Uncertain", "Unknown bird") else r["shown"]
@@ -528,14 +574,15 @@ def api_public_day(day: str | None = None, species: str | None = None):
             f = recognizer.best_frame(r["trace_id"], s if s != "Mystery bird" else None)
             posters[s] = f"/img/{f['thumb'] or f['path']}" if f else None
         clip = clip_basename(r, None if name == "Mystery bird" else name) + ".mp4" if r["clip"] else None
-        out.append({"trace_id": r["trace_id"], "ts": r["ts"], "species": tile,
+        out.append({"trace_id": r["trace_id"], "ts": r["ts"], "species": tile, "feeder": feeder_ids.get(r["serial"]),
                     "also": [s for s in [name, *also[r["trace_id"]]] if s != tile],
                     "dot": colours.get(r["shown"] if tile == name else tile, ""),
                     "clip": clip and f"/clips/{r['trace_id']}/{clip}", "poster": posters.get(tile), "posters": posters})
     out.reverse()   # newest first
     return {"day": d.isoformat(), "today": d == datetime.now().date(), "species": species,
             "weather": patterns.current(db) if d == datetime.now().date() else None,
-            "counts": dict(sorted(counts.items(), key=lambda kv: -kv[1])), "visits": out, "about": about_links(counts),
+            "counts": dict(sorted(counts.items(), key=lambda kv: -kv[1])), "feeders": by_feeder,
+            "visits": out, "about": about_links(counts),
             "dots": {("Mystery bird" if s in ("Uncertain", "Unknown bird") else s): c for s, c in colours.items()}}
 
 
@@ -796,7 +843,8 @@ CHECK_JOIN = """LEFT JOIN models m ON m.active=1
 
 
 @app.get("/api/visits")
-def api_visits(queue: str = "review", limit: int = 20, offset: int = 0, species: str | None = None):
+def api_visits(queue: str = "review", limit: int = 20, offset: int = 0, species: str | None = None,
+               feeder: int | None = None):
     where = QUEUES.get(queue)
     if where is None:
         raise HTTPException(400, "unknown queue")
@@ -804,6 +852,9 @@ def api_visits(queue: str = "review", limit: int = 20, offset: int = 0, species:
     if species:
         where += " AND l.species=?"
         args.append(species)
+    only, only_args = feeder_filter(feeder)
+    where += only
+    args += only_args
     index = species_index()
     if queue == "disagree":   # needs the consensus, which is worked out in Python: filter, then page
         ids = [r["trace_id"] for r in db.q(f"""SELECT v.trace_id FROM visits v LEFT JOIN labels l USING(trace_id)
@@ -1266,8 +1317,9 @@ def trim_existing_clips() -> None:
 
 
 @app.get("/api/gallery")
-def api_gallery(day: str | None = None, species: str | None = None):
-    """A day's visits of one species (confirmed label first, else the recognised result), newest first."""
+def api_gallery(day: str | None = None, species: str | None = None, feeder: int | None = None):
+    """A day's visits of one species (confirmed label first, else the recognised result), newest first.
+    `feeder` keeps one feeder's; "feeders" always counts the whole day."""
     from datetime import date, datetime, timedelta
     try:
         d = date.fromisoformat(day) if day else datetime.now().date()
@@ -1280,6 +1332,10 @@ def api_gallery(day: str | None = None, species: str | None = None):
                    WHERE v.ts >= ? AND v.ts < ? AND COALESCE(l.species, v.rec_species) IS NOT NULL
                    ORDER BY v.ts DESC""", start, end)
     also = {r["trace_id"]: [s for s in json.loads(r["also"] or "[]") if s != r["shown"]] for r in rows}
+    by_feeder = feeder_counts([r for r in rows if r["shown"] != "Empty" or also[r["trace_id"]]])
+    if feeder is not None:
+        serial = next((f["serial"] for f in feeders.listing(db) if f["id"] == feeder), None)
+        rows = [r for r in rows if r["serial"] == serial and serial]
     counts: dict[str, int] = {}
     for r in rows:
         for s in [r["shown"], *also[r["trace_id"]]]:
@@ -1292,11 +1348,11 @@ def api_gallery(day: str | None = None, species: str | None = None):
     for r in chosen:
         vj = visit_json(r, index)
         visits.append({k: vj[k] for k in ("trace_id", "time", "ts", "frames", "clip", "clip_url", "rec_species",
-                                          "rec_source", "rec_conf", "rec_guess", "clip_name", "clip_href")} |
+                                          "rec_source", "rec_conf", "rec_guess", "clip_name", "clip_href", "feeder")} |
                       {"species": r["shown"], "also": also[r["trace_id"]], "confirmed": r["confirmed"] is not None,
                        "frame_species": (vj["label"] or {}).get("frame_species", {})})
     return {"day": d.isoformat(), "species": species, "counts": dict(sorted(counts.items(), key=lambda kv: -kv[1])),
-            "visits": visits}
+            "feeders": by_feeder, "visits": visits}
 
 
 @app.get("/api/patterns")

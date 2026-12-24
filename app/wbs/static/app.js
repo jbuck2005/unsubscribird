@@ -21,6 +21,11 @@ function zoom(src) { $("img", lightbox).src = src; lightbox.hidden = false; }
 lightbox.addEventListener("click", () => (lightbox.hidden = true));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") lightbox.hidden = true; });
 
+// ---- feeders (only with more than one: the API sends none for a single feeder) ----
+const feederChip = (v) => v.feeder ? `<span class="chip alt" title="The feeder this visit came from">${esc(v.feeder.name)}</span>` : "";
+const feederOptions = (feeders, chosen) => `<option value="">All feeders</option>` + feeders.map((f) =>
+  `<option value="${f.id}" ${String(f.id) === String(chosen) ? "selected" : ""}>${esc(f.name)}${f.visits == null ? "" : ` (${f.visits})`}</option>`).join("");
+
 // ---- review page ----------------------------------------------------------------
 // Species that aren't birds: their frames are never picked by the bird detector's box.
 const NOT_BIRDS = ["Squirrel", "Chipmunk", "Other animal"];
@@ -28,7 +33,7 @@ const NOT_BIRDS = ["Squirrel", "Chipmunk", "Other animal"];
 const birdBoxed = (f) => f.det_source === "owlvit" && f.det_label === "bird";
 
 const Review = {
-  queue: "review", offset: 0, visits: [], focus: 0, species: [],
+  queue: "review", offset: 0, visits: [], focus: 0, species: [], feeder: "",   // feeder: an id, "" = all
 
   async init() {
     this.species = await api("/api/species");
@@ -45,6 +50,11 @@ const Review = {
       this.setFocus(0, false); this.updateConfirmAll(); this.counts();
       return;
     }
+    const feeders = (await api("/api/feeders")).feeders;   // empty with a single feeder
+    const pick = $("#r-feeder");
+    pick.hidden = !feeders.length;
+    pick.innerHTML = feederOptions(feeders, this.feeder);
+    pick.addEventListener("change", () => { this.feeder = pick.value; this.load(); this.counts(); });
     await this.load();
     this.counts();
     setInterval(() => this.counts(), 30000);
@@ -52,10 +62,12 @@ const Review = {
 
   async counts() {
     for (const q of ["review", "uncertain", "disagree", "check", "flagged", "waiting", "filed", "labelled", "failed", "excluded"]) {
-      const r = await api(`/api/visits?queue=${q}&limit=0`);
+      const r = await api(`/api/visits?queue=${q}&limit=0${this.only()}`);
       $(`[data-count="${q}"]`).textContent = r.total;
     }
   },
+
+  only() { return this.feeder ? `&feeder=${this.feeder}` : ""; },
 
   switchQueue(q) {
     this.queue = q;
@@ -72,7 +84,7 @@ const Review = {
 
   async load(more = false) {
     if (!more) { this.offset = 0; this.visits = []; this.focus = 0; $("#visits").innerHTML = ""; }
-    const r = await api(`/api/visits?queue=${this.queue}&limit=50&offset=${this.offset}`);
+    const r = await api(`/api/visits?queue=${this.queue}&limit=50&offset=${this.offset}${this.only()}`);
     this.offset += r.visits.length;
     for (const v of r.visits) { this.visits.push(v); $("#visits").append(this.card(v, this.visits.length - 1)); }
     $("#more").hidden = this.offset >= r.total;
@@ -170,7 +182,7 @@ const Review = {
     const preds = lead || rest ? `<div class="preds">${lead}<span class="more">${rest}</span>${lead && nRest
       ? `<button type="button" class="chip morebtn" aria-expanded="false" title="Show the other guesses">+${nRest}</button>` : ""}</div>` : "";
     el.innerHTML = `
-      <div class="vhead"><span class="time">${esc(fmtTime(v.time))}</span>
+      <div class="vhead"><span class="time">${esc(fmtTime(v.time))}</span>${feederChip(v)}
         ${v.disagree && !v.label ? `<span class="chip unknown" title="The trained model and LM Studio name different things: look before confirming">⚠ disagree</span>` : ""}
         ${v.flagged ? `<span class="chip unknown" title="Someone pressed Wrong bird? on the home page. Saving a label answers it.">⚑ flagged${v.flag_note ? `: “${esc(v.flag_note)}”` : ""}</span>` : ""}
         ${v.quiet ? '<span class="chip alt" title="The frame picker saw no movement in the clip, so LM Studio was skipped">nothing moved</span>' : ""}
@@ -751,10 +763,15 @@ async function galleryPage() {
   const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   const day = q.get("day") || today;
   const species = q.get("species") || "";
-  const go = (d, s) => { const p = new URLSearchParams(); if (d !== today) p.set("day", d); if (s) p.set("species", s);
+  const feeder = q.get("feeder") || "";
+  const go = (d, s, f = feeder) => { const p = new URLSearchParams(); if (d !== today) p.set("day", d); if (s) p.set("species", s);
+    if (f) p.set("feeder", f);
     location.search = p.toString(); };
   const shift = (n) => { const d = new Date(day + "T12:00:00"); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
-  const g = await api(`/api/gallery?day=${day}${species ? "&species=" + encodeURIComponent(species) : ""}`);
+  const g = await api(`/api/gallery?day=${day}${species ? "&species=" + encodeURIComponent(species) : ""}${/^\d+$/.test(feeder) ? "&feeder=" + feeder : ""}`);
+  $("#g-feeder").hidden = !g.feeders.length;
+  $("#g-feeder").innerHTML = feederOptions(g.feeders, feeder);
+  $("#g-feeder").onchange = (e) => go(day, species, e.target.value);
   $("#g-day").value = day;
   $("#g-day").max = today;
   $("#g-next").disabled = day >= today;
@@ -772,7 +789,7 @@ async function galleryPage() {
   const src = { model: "model", lmstudio: "LM Studio", confirmed: "confirmed", motion: "no motion", uncertain: "not sure" };
   $("#g-visits").innerHTML = g.visits.map((v) => `
     <section class="visit">
-      <div class="vhead"><span class="time">${esc(new Date(v.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span>
+      <div class="vhead"><span class="time">${esc(new Date(v.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span>${feederChip(v)}
         <span class="chip ${v.confirmed ? "label" : "sugg"}">${esc(v.species)}</span>
         <span class="meta">${v.confirmed ? "confirmed by you" : `${src[v.rec_source] || esc(v.rec_source)} · ${Math.round((v.rec_conf || 0) * 100)}%`}</span>
         ${v.clip_href ? `<a class="meta" href="${BASE}${esc(v.clip_href)}" target="_blank" title="Play the clip (Save as keeps this name)">▶ ${esc(v.clip_name)}</a>` : ""}
@@ -934,7 +951,8 @@ if (page === "model") { modelPage(true); bakeoffPanel(true); setInterval(() => {
 // ---- settings page --------------------------------------------------------------
 async function settingsPage() {
   const form = $("#prefs"), save = $("#prefs-save"), msg = $("#prefs-msg");
-  let prefs = [];
+  let prefs = [], feeders = [];   // feeders: empty with a single one
+  const newNames = () => feeders.filter((f) => $(`#f-${f.id}`).value.trim() !== (f.own_name || ""));
   const show = (p) => (p.kind === "choice" ? (p.choices.find((c) => c[0] === p.default) || [, p.default])[1]
     : p.kind === "bool" ? (p.default ? "on" : "off") : `${p.default}${p.unit && p.unit !== ":00" ? " " + p.unit : p.unit}`);
   const field = (p) => {
@@ -953,7 +971,7 @@ async function settingsPage() {
   };
   const changes = () => Object.fromEntries(prefs.filter((p) => read(p) !== p.value).map((p) => [p.key, read(p)]));
   const refresh = () => {
-    const n = Object.keys(changes()).length;
+    const n = Object.keys(changes()).length + newNames().length;
     save.disabled = n === 0;
     if (n) { msg.className = "msg"; msg.textContent = `${n} unsaved change${n === 1 ? "" : "s"}`; }
   };
@@ -969,9 +987,23 @@ async function settingsPage() {
     $$("[data-reset]", form).forEach((b) => b.addEventListener("click", () => send({ [b.dataset.reset]: null })));
     form.onsubmit = (e) => e.preventDefault();
   };
-  async function send(body) {
+  const drawFeeders = () => {
+    $("#feeder-names").innerHTML = feeders.length ? `<fieldset class="pref-group"><legend>Feeders</legend>` +
+      feeders.map((f) => `<div class="pref"><label for="f-${f.id}">${esc(f.name)}</label>
+        <div class="pref-input"><input type="text" id="f-${f.id}" value="${esc(f.own_name || "")}" maxlength="60"
+          placeholder="${esc(f.bridge_name || f.name)}"></div></div>`).join("") +
+      `<p class="meta">Your own name for a feeder, on old visits too. Empty = the name from the camera bridge. Names show on
+        the home page, to anyone who can open it.</p></fieldset>` : "";
+    $$("#feeder-names input").forEach((el) => el.addEventListener("input", refresh));
+    $("#feeder-names").onsubmit = (e) => e.preventDefault();
+  };
+  async function send(body, names = []) {
     save.disabled = true;
     try {
+      for (const f of names) {
+        await api(`/api/feeders/${f.id}`, { method: "PUT", body: JSON.stringify({ name: $(`#f-${f.id}`).value }) });
+      }
+      if (names.length) { feeders = (await api("/api/feeders")).feeders; drawFeeders(); }
       prefs = (await api("/api/settings", { method: "PUT", body: JSON.stringify(body) })).prefs;
       draw();
       msg.className = "msg";
@@ -982,10 +1014,12 @@ async function settingsPage() {
       msg.textContent = err.message;
     }
   }
-  save.addEventListener("click", () => send(changes()));
-  window.addEventListener("beforeunload", (e) => { if (Object.keys(changes()).length) e.preventDefault(); });
+  save.addEventListener("click", () => send(changes(), newNames()));
+  window.addEventListener("beforeunload", (e) => { if (Object.keys(changes()).length + newNames().length) e.preventDefault(); });
   prefs = (await api("/api/settings")).prefs;
   draw();
+  feeders = (await api("/api/feeders")).feeders;
+  drawFeeders();
 }
 
 // ---- Patterns page ----------------------------------------------------------------
