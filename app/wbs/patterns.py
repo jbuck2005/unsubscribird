@@ -20,6 +20,7 @@ from typing import Any
 
 import requests
 
+from . import feeders
 from .prefs import ENTITY_ID
 
 from .db import DB
@@ -33,12 +34,14 @@ QUIET_LOOKBACK_DAYS = 14  # "usually busy" means: on average over the last two w
 QUIET_MIN_EXPECTED = 5    # visits normally seen in the quiet hours before it counts as unusual
 
 
-def sightings(db: DB, start: float, end: float | None = None) -> list[tuple[float, str]]:
-    """(time, species) for every animal seen from `start`: each visit's species and its Also seen ones."""
-    rows = db.q("""SELECT v.ts, COALESCE(l.species, v.rec_species) shown, l.also FROM visits v
+def sightings(db: DB, start: float, end: float | None = None, serial: str | None = None) -> list[tuple[float, str]]:
+    """(time, species) for every animal seen from `start`: each visit's species and its Also seen ones.
+    `serial` keeps one feeder's visits."""
+    rows = db.q(f"""SELECT v.ts, COALESCE(l.species, v.rec_species) shown, l.also FROM visits v
                    LEFT JOIN labels l USING(trace_id)
                    WHERE v.ts >= ? AND v.ts < ? AND v.excluded=0 AND (l.species IS NOT NULL OR v.rec_at IS NOT NULL)
-                   ORDER BY v.ts""", start, end or time.time() + 1)
+                   {"" if serial is None else "AND v.serial = ?"}
+                   ORDER BY v.ts""", start, end or time.time() + 1, *([] if serial is None else [serial]))
     out = []
     for r in rows:
         for sp in [r["shown"], *[s for s in json.loads(r["also"] or "[]") if s != r["shown"]]]:
@@ -47,22 +50,22 @@ def sightings(db: DB, start: float, end: float | None = None) -> list[tuple[floa
     return out
 
 
-def by_hour(db: DB, days: int, now: float | None = None) -> dict[str, Any]:
+def by_hour(db: DB, days: int, now: float | None = None, serial: str | None = None) -> dict[str, Any]:
     """Visits per species and hour of day (local time) over the last `days` days, busiest species first."""
     now = now or time.time()
-    seen = sightings(db, now - days * 86400, now)
+    seen = sightings(db, now - days * 86400, now, serial)
     table: dict[str, list[int]] = {}
     for ts, sp in seen:
         table.setdefault(sp, [0] * 24)[datetime.fromtimestamp(ts).hour] += 1
     return {"days": days, "species": sorted(table, key=lambda s: -sum(table[s])), "counts": table}
 
 
-def by_week(db: DB, weeks: int = 26, now: float | None = None) -> dict[str, Any]:
+def by_week(db: DB, weeks: int = 26, now: float | None = None, serial: str | None = None) -> dict[str, Any]:
     """Visits per species and week (weeks start on Monday), the last `weeks` weeks, oldest first."""
     now = now or time.time()
     today = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0)
     first = today - timedelta(days=today.weekday() + 7 * (weeks - 1))
-    seen = sightings(db, first.timestamp(), now)
+    seen = sightings(db, first.timestamp(), now, serial)
     table: dict[str, list[int]] = {}
     for ts, sp in seen:
         table.setdefault(sp, [0] * weeks)[min((datetime.fromtimestamp(ts) - first).days // 7, weeks - 1)] += 1
@@ -70,7 +73,8 @@ def by_week(db: DB, weeks: int = 26, now: float | None = None) -> dict[str, Any]
             "species": sorted(table, key=lambda s: -sum(table[s])), "counts": table}
 
 
-def by_temperature(db: DB, days: int, now: float | None = None) -> dict[str, Any] | None:
+def by_temperature(db: DB, days: int, now: float | None = None,
+                   serial: str | None = None) -> dict[str, Any] | None:
     """Bird visits per hour spent in each temperature band, counting only the hours of the day the feeder is
     busy (so cold nights don't make cold look quiet). None without temperature samples."""
     now = now or time.time()
@@ -78,7 +82,7 @@ def by_temperature(db: DB, days: int, now: float | None = None) -> dict[str, Any
     samples = db.q("SELECT ts, temp, unit FROM weather WHERE ts >= ? AND ts < ? ORDER BY ts", start, now)
     if not samples:
         return None
-    seen = sightings(db, start, now)
+    seen = sightings(db, start, now, serial)
     hours = Counter(datetime.fromtimestamp(ts).hour for ts, _ in seen)
     busy = {h for h, n in hours.items() if n >= max(1, 0.01 * len(seen))}
     bands: dict[int, dict[str, float]] = {}
@@ -116,16 +120,16 @@ def _nearest(stamps: list[float], ts: float) -> int:
     return i if stamps[i] - ts < ts - stamps[i - 1] else i - 1
 
 
-def feeder_quiet(db: DB, quiet_h: float, now: float | None = None) -> dict[str, Any]:
-    """Is the feeder unusually quiet? No bird visits in the last `quiet_h` hours, when the same hours of the day
+def feeder_quiet(db: DB, quiet_h: float, now: float | None = None, serial: str | None = None) -> dict[str, Any]:
+    """Is the feeder (all of them together, or the one with `serial`) unusually quiet? No bird visits in the last `quiet_h` hours, when the same hours of the day
     have brought at least QUIET_MIN_EXPECTED visits on average over the last two weeks."""
     now = now or time.time()
     if quiet_h <= 0:
         return {"quiet": False, "enabled": False}
     start = now - quiet_h * 3600
-    recent = [ts for ts, _ in sightings(db, start, now)]
+    recent = [ts for ts, _ in sightings(db, start, now, serial)]
     today = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0)
-    past = sightings(db, (today - timedelta(days=QUIET_LOOKBACK_DAYS)).timestamp(), today.timestamp())
+    past = sightings(db, (today - timedelta(days=QUIET_LOOKBACK_DAYS)).timestamp(), today.timestamp(), serial)
     # Visits on the earlier days in the same clock window (e.g. 10:00 to 13:00), averaged per day. By the
     # clock, not seconds ago, so a change to or from daylight saving time doesn't move the window.
     def clock(ts: float) -> float:
@@ -135,10 +139,28 @@ def feeder_quiet(db: DB, quiet_h: float, now: float | None = None) -> dict[str, 
     def in_window(ts: float) -> bool:
         return 0 <= (end_s - clock(ts)) % 86400 <= quiet_h * 3600
     expected = sum(in_window(ts) for ts, _ in past) / QUIET_LOOKBACK_DAYS
-    last = db.one("""SELECT MAX(v.ts) t FROM visits v LEFT JOIN labels l USING(trace_id)
-                     WHERE v.excluded=0 AND COALESCE(l.species, v.rec_species) NOT IN ('Empty', 'Uncertain')""")["t"]
+    last = db.one(f"""SELECT MAX(v.ts) t FROM visits v LEFT JOIN labels l USING(trace_id)
+                     WHERE v.excluded=0 AND COALESCE(l.species, v.rec_species) NOT IN ('Empty', 'Uncertain')
+                       {"" if serial is None else "AND v.serial = ?"}""", *([] if serial is None else [serial]))["t"]
     return {"enabled": True, "quiet": not recent and expected >= QUIET_MIN_EXPECTED, "hours": quiet_h,
             "expected": round(expected, 1), "recent": len(recent), "last_visit": last}
+
+
+def feeders_quiet(db: DB, quiet_h: float, now: float | None = None) -> dict[str, Any]:
+    """The quiet-feeder check for the station. With one feeder: feeder_quiet(), as is. With more, each feeder is
+    also checked against its own usual visits, so a busy one can't hide an empty one: quiet when any feeder is, or
+    when all of them together are (two slow feeders may each have too few visits to judge)."""
+    now = now or time.time()
+    state = feeder_quiet(db, quiet_h, now)
+    several = feeders.several(db)
+    if not several:
+        return state
+    each = [{"id": f["id"], "name": f["name"], **feeder_quiet(db, quiet_h, now, f["serial"])} for f in several]
+    quiet = [f for f in each if f["quiet"]]
+    if quiet and not state["quiet"]:     # the numbers beside "quiet" are then the quiet feeders' own
+        state.update(quiet=True, recent=0, expected=round(sum(f["expected"] for f in quiet), 1),
+                     last_visit=max((f["last_visit"] for f in quiet if f["last_visit"]), default=None))
+    return {**state, "quiet_feeders": [f["name"] for f in quiet], "feeders": each}
 
 
 class WeatherSampler:

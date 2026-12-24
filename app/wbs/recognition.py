@@ -85,7 +85,8 @@ class Recognizer:
         self.stats: dict[str, Any] = {"published": 0, "last": None, "last_error": ""}
         self._gallery_sent: dict[str, str] = {}   # species slug -> trace id whose photo HA has
         self._sighting_types_sent: set[str] = set()
-        self._feeder_sent: tuple[bool | None, float] = (None, 0.0)   # (quiet, when) last sent to HA
+        self._feeder_sent: tuple[Any, float] = (None, 0.0)   # (what was quiet, when) last sent to HA
+        self._feeders_sent: dict[int, str] | None = None     # feeder id -> name HA has; None = not sent yet
 
     # ---- topics / discovery ---------------------------------------------------------
     def t(self, sub: str) -> str:
@@ -136,6 +137,60 @@ class Recognizer:
                                               "json_attributes_topic": self.t("gallery")}),
         ]
 
+    # What each feeder gets of its own in Home Assistant, as a device beside the station's (more than one feeder only).
+    FEEDER_ENTITIES = ("last_bird", "last_visit", "species_today", "bird_visits_today", "last_bird_photo", "feeder_quiet")
+    FEEDER_STATES = ("last_bird", "last_visit", "today", "image", "feeder")
+
+    def feeder_topic(self, feeder_id: int, sub: str) -> str:
+        return self.t(f"feeders/{feeder_id}/{sub}")
+
+    def feeder_discovery(self, feeder_id: int, name: str) -> list[tuple[str, dict]]:
+        """The station's own entities again, reading one feeder's topics. The ids hold the feeder's number, so a
+        new name never changes an entity id."""
+        dev = {"identifiers": [f"{self.s.ha_id}_feeder_{feeder_id}"], "name": name, "manufacturer": "jbuck2005",
+               "model": "unsubscribird feeder", "via_device": self.s.ha_id, "configuration_url": self.s.public_url}
+        out = []
+        for topic, body in self.discovery():
+            component, key = topic.split("/")[-4], topic.split("/")[-2]
+            if key not in self.FEEDER_ENTITIES:
+                continue
+            own = "quiet" if key == "feeder_quiet" else key
+            body = {**body, "device": dev, "unique_id": f"{self.s.ha_id}_feeder_{feeder_id}_{own}",
+                    "default_entity_id": f"{component}.{self.s.ha_id}_feeder_{feeder_id}_{own}"}
+            if own == "quiet":
+                body["name"] = "Quiet"
+            for k in ("state_topic", "json_attributes_topic", "image_topic"):
+                if k in body:
+                    body[k] = self.feeder_topic(feeder_id, body[k].removeprefix(self.t("")))
+            out.append((topic.replace(f"/{key}/config", f"/feeder_{feeder_id}_{own}/config"), body))
+        return out
+
+    def sync_feeders(self) -> list[dict[str, Any]]:
+        """Tell Home Assistant about new, renamed and no longer used feeders. Returns the feeders in use (none with
+        a single one)."""
+        active = feeders.several(self.db)
+        want = {f["id"]: f["name"] for f in active}
+        sent = self._feeders_sent
+        if want == sent:
+            return active
+        self._feeders_sent = want
+        for f in active:
+            if (sent or {}).get(f["id"]) == f["name"]:
+                continue
+            for topic, body in self.feeder_discovery(f["id"], f["name"]):
+                self.publish(topic, json.dumps(body), True)
+            if f["id"] not in (sent or {}):
+                self._publish_last(f)
+        rows = [r["id"] for r in self.db.q("SELECT id FROM feeders")]
+        for fid in rows if len(rows) > 1 else []:
+            if fid not in want and (sent is None or fid in sent):    # an empty retained message removes it
+                for topic, _ in self.feeder_discovery(fid, ""):
+                    self.publish(topic, "", True)
+                for sub in self.FEEDER_STATES:
+                    self.publish(self.feeder_topic(fid, sub), "", True)
+        self._feeder_sent = (None, 0.0)      # the quiet check goes out again, to the feeders as they are now
+        return active
+
     def sighting_types(self) -> list[str]:
         names = [r["name"] for r in self.db.q("SELECT name FROM species WHERE active=1 ORDER BY name")
                  if r["name"] not in ("Empty",)]
@@ -163,6 +218,7 @@ class Recognizer:
     def publish_discovery(self) -> None:
         for topic, body in self.discovery():
             self.publish(topic, json.dumps(body), True)
+        self._feeders_sent = None
         self._gallery_sent = {}            # HA may have restarted: re-send species photos too
         self._sighting_types_sent = set(self.sighting_config()[1]["event_types"])
         self.publish(self.t("status"), "online", True)
@@ -221,12 +277,17 @@ class Recognizer:
         self.db.set_visit(v["trace_id"], rec_species=d["species"], rec_source=d["source"],
                           rec_conf=d["confidence"], rec_guess=d["guess"], rec_at=time.time())
         payload = self.payload(v, d, model, vlm)
-        self.publish(self.t("last_visit"), json.dumps(payload), True)
+        own = feeders.of_visit(self.db, v["serial"])     # the feeder's own sensors too, with more than one
+        topics = [self.t] + ([lambda sub: self.feeder_topic(own["id"], sub)] if own else [])
+        for t in topics:
+            self.publish(t("last_visit"), json.dumps(payload), True)
         if event_type(d["species"]) == "bird" and d["species"] != "Unknown bird":
-            self.publish(self.t("last_bird"), json.dumps(payload), True)
             frame = self.best_frame(v["trace_id"], d["species"])
-            if frame:
-                self.publish(self.t("image"), (self.s.image_dir / frame["path"]).read_bytes(), True)
+            photo = (self.s.image_dir / frame["path"]).read_bytes() if frame else None
+            for t in topics:
+                self.publish(t("last_bird"), json.dumps(payload), True)
+                if photo:
+                    self.publish(t("image"), photo, True)
         self.publish_today()
         # The event goes out LAST so an automation reacting to it already sees the new photo and counts.
         # Only fresh visits fire it (a backlog after a restart must not trigger automations).
@@ -261,19 +322,28 @@ class Recognizer:
         return len(rows)
 
     def publish_current(self) -> None:
-        last = self.db.one("SELECT * FROM visits WHERE rec_at IS NOT NULL ORDER BY ts DESC LIMIT 1")
+        self._publish_last()
+        for f in feeders.several(self.db):
+            self._publish_last(f)
+        self.publish_today()
+
+    def _publish_last(self, feeder: dict[str, Any] | None = None) -> None:
+        """Last visit, Last bird and its photo: the station's, or one feeder's own."""
+        def t(sub: str) -> str:
+            return self.feeder_topic(feeder["id"], sub) if feeder else self.t(sub)
+        only, args = (" AND serial=?", [feeder["serial"]]) if feeder else ("", [])
+        last = self.db.one(f"SELECT * FROM visits WHERE rec_at IS NOT NULL{only} ORDER BY ts DESC LIMIT 1", *args)
         if last:
             d, model, vlm = self.decide_visit(last["trace_id"])
-            self.publish(self.t("last_visit"), json.dumps(self.payload(last, d, model, vlm)), True)
-        for v in self.db.q("SELECT * FROM visits WHERE rec_at IS NOT NULL ORDER BY ts DESC LIMIT 200"):
+            self.publish(t("last_visit"), json.dumps(self.payload(last, d, model, vlm)), True)
+        for v in self.db.q(f"SELECT * FROM visits WHERE rec_at IS NOT NULL{only} ORDER BY ts DESC LIMIT 200", *args):
             if event_type(v["rec_species"]) == "bird" and v["rec_species"] != "Unknown bird":
                 d, model, vlm = self.decide_visit(v["trace_id"])
-                self.publish(self.t("last_bird"), json.dumps(self.payload(v, d, model, vlm)), True)
+                self.publish(t("last_bird"), json.dumps(self.payload(v, d, model, vlm)), True)
                 frame = self.best_frame(v["trace_id"], d["species"])
                 if frame:
-                    self.publish(self.t("image"), (self.s.image_dir / frame["path"]).read_bytes(), True)
+                    self.publish(t("image"), (self.s.image_dir / frame["path"]).read_bytes(), True)
                 break
-        self.publish_today()
 
     def payload(self, v, d, model, vlm) -> dict[str, Any]:
         feeder = feeders.of_visit(self.db, v["serial"])      # only with more than one feeder
@@ -338,26 +408,32 @@ class Recognizer:
                               AND v.excluded=0 ORDER BY v.ts""", start, end or float("inf"))
         return [(r, s) for r in rows for s in json.loads(r["also"]) if s != r["rec_species"]]
 
-    def today_summary(self) -> dict[str, Any]:
-        start = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    def counts_today(self, start: float, serial: str | None = None) -> dict[str, Any]:
+        """The day's numbers since `start`, for every feeder together or the one with `serial`."""
+        only, args = ("", []) if serial is None else ("AND serial=? ", [serial])
         rows = self.db.q("SELECT rec_species s, COUNT(*) n FROM visits WHERE rec_at IS NOT NULL AND ts >= ? "
-                         "GROUP BY rec_species", start)
+                         f"{only}GROUP BY rec_species", start, *args)
         counts = {r["s"]: r["n"] for r in rows}
         bird_visits = sum(n for s, n in counts.items() if event_type(s) == "bird")   # visits, before mixed extras
-        for _, s in self.also_seen(start):   # a squirrel on a chickadee visit was at the feeder too
-            counts[s] = counts.get(s, 0) + 1
+        for r, s in self.also_seen(start):   # a squirrel on a chickadee visit was at the feeder too
+            if serial is None or r["serial"] == serial:
+                counts[s] = counts.get(s, 0) + 1
         birds = {s: n for s, n in counts.items() if event_type(s) == "bird" and s != "Unknown bird"}
+        return {"species": len(birds), "bird_visits": bird_visits,
+                "by_species": dict(sorted(birds.items(), key=lambda kv: -kv[1])),
+                "empty": counts.get("Empty", 0), "uncertain": counts.get(UNCERTAIN, 0),
+                "other_animals": sum(n for s, n in counts.items() if event_type(s) == "other_animal")}
+
+    def today_summary(self) -> dict[str, Any]:
+        start = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         recent = [{"time": r["time"] or datetime.fromtimestamp(r["ts"]).astimezone().isoformat(),
                    "species": r["rec_species"], "confidence": r["rec_conf"], "source": r["rec_source"],
                    "guess": r["rec_guess"], "trace_id": r["trace_id"], "clip_url": r["clip_url"]}
                   for r in self.db.q("""SELECT * FROM visits WHERE rec_at IS NOT NULL
                                         ORDER BY ts DESC LIMIT 10""")]
-        return {"species": len(birds), "bird_visits": bird_visits, **self.by_feeder(start),
+        return {**self.counts_today(start), **self.by_feeder(start),
                 "recent": recent, "review_base": f"{self.s.public_url}/admin?visit=",
-                "sightings": self.sightings(start),
-                "by_species": dict(sorted(birds.items(), key=lambda kv: -kv[1])),
-                "empty": counts.get("Empty", 0), "uncertain": counts.get(UNCERTAIN, 0),
-                "other_animals": sum(n for s, n in counts.items() if event_type(s) == "other_animal")}
+                "sightings": self.sightings(start)}
 
     def by_feeder(self, start: float) -> dict[str, Any]:
         """Bird visits per feeder since `start`; they add up to bird_visits. Nothing with a single feeder."""
@@ -384,7 +460,11 @@ class Recognizer:
                 for r, s in reversed(rows[-25:])]
 
     def publish_today(self) -> None:
+        active = self.sync_feeders()
         self.publish(self.t("today"), json.dumps(self.today_summary()), True)
+        start = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        for f in active:
+            self.publish(self.feeder_topic(f["id"], "today"), json.dumps(self.counts_today(start, f["serial"])), True)
         try:
             self.publish_gallery()
         except Exception as err:   # the gallery is decoration: never break recognition over it
@@ -455,13 +535,20 @@ class Recognizer:
         threading.Thread(target=self._loop, name="recognition", daemon=True).start()
 
     def publish_feeder(self, now: float | None = None) -> dict[str, Any]:
-        """The quiet-feeder check (patterns.feeder_quiet), sent to HA when it changes or every hour."""
-        from .patterns import feeder_quiet
+        """The quiet-feeder check (patterns.feeders_quiet), sent to HA when it changes or every hour: the station's
+        sensor, and each feeder's own when there are several."""
+        from .patterns import feeders_quiet
         now = now or time.time()
-        state = feeder_quiet(self.db, self.s.feeder_quiet_h, now)
-        if state["quiet"] != self._feeder_sent[0] or now - self._feeder_sent[1] >= 3600:
-            self.publish(self.t("feeder"), json.dumps(state), True)
-            self._feeder_sent = (state["quiet"], now)
+        state = feeders_quiet(self.db, self.s.feeder_quiet_h, now)
+        each = state.get("feeders", [])
+        key = (state["quiet"], tuple((f["id"], f["quiet"]) for f in each))
+        if key != self._feeder_sent[0] or now - self._feeder_sent[1] >= 3600:
+            for f in each:
+                self.publish(self.feeder_topic(f["id"], "feeder"),
+                             json.dumps({k: x for k, x in f.items() if k not in ("id", "name")}), True)
+            # The feeders' own numbers are on their own sensors; this one names the quiet ones.
+            self.publish(self.t("feeder"), json.dumps({k: x for k, x in state.items() if k != "feeders"}), True)
+            self._feeder_sent = (key, now)
         return state
 
     def _loop(self) -> None:

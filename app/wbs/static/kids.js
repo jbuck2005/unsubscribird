@@ -182,7 +182,7 @@ function showClip() {
 }
 
 // ---- the bird's card: a trading card with its stats (public visits only) -----------------
-const cards = {};   // species -> card data, fetched once per page load
+const cards = {};   // "feeder|species" -> card data, fetched once per page load
 const hourName = (h) => new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: "numeric" });
 const fmtDate = (ts) => new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 async function showCard() {
@@ -191,15 +191,15 @@ async function showCard() {
   box.hidden = !state.card;
   $("#v-card-btn").classList.toggle("on", state.card);
   if (!state.card) return;
-  const sp = state.shown[state.open].species;
+  const sp = state.shown[state.open].species, key = `${state.feeder}|${sp}`;   // the chosen feeder's numbers, or all
   if (sp === "Mystery bird") { box.innerHTML = '<div class="bc-name">Mystery bird</div><p class="bc-note">Nobody knows yet!</p>'; return; }
-  if (!cards[sp]) {
+  if (!cards[key]) {
     box.innerHTML = '<p class="bc-note">Loading…</p>';
-    const r = await fetch(`${BASE}/api/public/species-card?species=${encodeURIComponent(sp)}`);
-    cards[sp] = r.ok ? await r.json() : { species: sp, missing: true };
+    const r = await fetch(`${BASE}/api/public/species-card?species=${encodeURIComponent(sp)}${state.feeder ? `&feeder=${state.feeder}` : ""}`);
+    cards[key] = r.ok ? await r.json() : { species: sp, missing: true };
   }
   if (state.shown[state.open]?.species !== sp || !state.card) return;   // moved on while loading
-  const c = cards[sp];
+  const c = cards[key];
   if (c.missing) { box.innerHTML = `<div class="bc-name">${esc(sp)}</div>`; return; }
   const stat = (n, label) => `<div class="bc-stat"><b>${n ?? "–"}</b><span>${esc(label)}</span></div>`;
   const facts = [
@@ -214,6 +214,7 @@ async function showCard() {
     <div class="bc-top">${c.portrait ? `<img src="${BASE}${esc(c.portrait)}" alt="">` : '<div class="bc-q">?</div>'}</div>
     <div class="bc-name">${esc(c.species)}</div>
     ${c.scientific ? `<div class="bc-sci">${esc(c.scientific)}</div>` : ""}
+    ${state.feeder ? `<div class="bc-sci">at ${esc(feederName(state.feeder))}</div>` : ""}
     <div class="bc-stats">${stat(c.today, "today")}${stat(c.week, "this week")}${stat(c.year, "this year")}${stat(c.all_time, "all time")}</div>
     <dl class="bc-facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
     ${(c.facts || []).length ? `<div class="bc-fun"><b>Fun facts</b><ul>${c.facts.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>` : ""}
