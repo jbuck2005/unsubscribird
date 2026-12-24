@@ -78,7 +78,7 @@ class Settings:
     # own login, for requests from the Supervisor only.
     ingress: bool = field(default_factory=lambda: _env("UNSUB_INGRESS", "false").lower() in ("1", "true", "yes"))
     # Clips whose best activity score is below this had nothing move in them: no LM Studio, suggested Empty.
-    # Measured 2026-11-05 on 55 clips: birds >= 0.061, 18 of 24 empty visits < 0.03.
+    # Measured on test clips: birds >= 0.061, most empty visits < 0.03.
     quiet_activity: float = field(default_factory=lambda: float(_env("UNSUB_QUIET_ACTIVITY", "0.025")))
     # Home Assistant's REST API, only to read the temperature sensor below. Docker: a long-lived token
     # (HA profile page, Security); the add-on uses its own Supervisor token.
@@ -106,7 +106,7 @@ class Settings:
     # Where the feeder is: light theme from sunrise to sunset there (default Ottawa).
     sun_lat: float = field(default_factory=lambda: float(_env("UNSUB_LAT", "45.42")))
     sun_lon: float = field(default_factory=lambda: float(_env("UNSUB_LON", "-75.70")))
-    # The camera wakes up dark (or washed out) for ~1.5 s (measured 2026-11-05: settled by 1.5 s). Each clip is
+    # The camera wakes up dark (or washed out) for ~1.5 s (settled by 1.5 s in testing). Each clip is
     # cut once, in place, right after download and before frames are picked (visits.clip_cut records it), at the
     # first keyframe at or after this many seconds (no re-encode; the camera's keyframes are 2 s apart).
     # 0 turns cutting off for new clips.

@@ -55,7 +55,7 @@ clip, a gap I had missed, and sent the fix with thorough tests. Thank you for ma
 
 **Not yet proven**
 
-- **HTTPS clips** have run on my own station for only 2 real visits so far. The one-day check is due tomorrow.
+- **HTTPS clips** have only had a short trial on a test system so far.
 - **Pasting the CA certificate in the add-on options** is covered by tests only. It hasn't been tried in a real
   Home Assistant add-on yet. If it doesn't work for you, please open an issue.
 

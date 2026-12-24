@@ -107,8 +107,8 @@ def mqtt_service(token: str) -> dict:
 
 def low_memory(meminfo: str) -> str | None:
     """A warning when the computer has less memory than the models need alongside Home Assistant, else None.
-    8 GB computers report about 7.6 GiB; a 4 GB Raspberry Pi running Home Assistant ran out at 12:39 on 2026-11-09,
-    with this app at 1.6 GB."""
+    8 GB computers report about 7.6 GiB; in testing, a 4 GB one running Home Assistant ran out with
+    this app at 1.6 GB."""
     m = re.search(r"^MemTotal:\s+(\d+) kB", meminfo, re.M)
     gib = int(m.group(1)) / 2**20 if m else None
     if gib is None or gib >= MIN_MEMORY_GIB:
