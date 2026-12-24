@@ -50,16 +50,24 @@ automation:
     description: >-
       Phone notification when no birds came for a few hours at a time of day that usually brings them (the
       Feeder quiet sensor; set the hours on the app's Settings page, Patterns). Maybe the feeder needs filling.
+      With several feeders it names the quiet ones, and notifies again when another one goes quiet.
     triggers:
       - trigger: state
         entity_id: binary_sensor.unsubscribird_feeder_quiet
-        from: "off"
-        to: "on"
+    conditions:
+      - condition: template
+        value_template: >-
+          {% set old, new = trigger.from_state, trigger.to_state %}
+          {{ old is not none and new is not none and new.state == 'on' and (old.state == 'off' or
+             (old.state == 'on' and new.attributes.get('quiet_feeders', [])
+              | reject('in', old.attributes.get('quiet_feeders', [])) | list | count > 0)) }}
     actions:
       - action: notify.mobile_app_YOUR_PHONE
         continue_on_error: true
         data:
-          title: "🪶 The feeder is quiet"
+          title: >-
+            {% set quiet = state_attr('binary_sensor.unsubscribird_feeder_quiet', 'quiet_feeders') %}
+            🪶 {{ (quiet | join(', ')) ~ ': quiet' if quiet else 'The feeder is quiet' }}
           message: >-
             No birds for {{ state_attr('binary_sensor.unsubscribird_feeder_quiet', 'hours') }} h; these hours
             usually bring about {{ state_attr('binary_sensor.unsubscribird_feeder_quiet', 'expected') }}.

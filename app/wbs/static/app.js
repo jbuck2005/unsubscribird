@@ -747,6 +747,7 @@ async function statusPage() {
   const v = s.visits;
   $("#status").innerHTML = [
     ["Visits", Object.values(v).reduce((a, b) => a + b, 0)],
+    ...(s.feeders || []).map((f) => [`Visits, ${esc(f.name)}`, f.visits]),
     ["To review", v.prelabelled || 0], ["Waiting for frames/model", (v.new || 0) + (v.frames || 0)], ["Failed", v.failed || 0],
     ["MQTT", s.collector.mqtt, true], ["Clips fetched", s.collector.clips],
     ["LM Studio", s.prelabel.lmstudio, true], ["Seconds per frame", s.prelabel.seconds_per_frame ?? "–"],
@@ -1054,9 +1055,17 @@ function heatTable(rows, counts, cols, label, title) {
 const hourName = (h) => new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: "numeric" });
 const visitsWord = (n) => `${n} visit${n === 1 ? "" : "s"}`;
 async function patterns(days) {
-  const r = await api(`/api/patterns?days=${days}`);
+  const feeder = $("#pat-feeder").value;
+  const r = await api(`/api/patterns?days=${days}${feeder ? `&feeder=${feeder}` : ""}`);
   const f = r.feeder;
+  // With several feeders, a line for each: a busy one doesn't hide an empty one.
   $("#feeder").innerHTML = !f.enabled ? '<p class="msg">Feeder check is off (Settings, Patterns).</p>'
+    : f.feeders ? f.feeders.map((x) => x.quiet
+      ? `<p class="feeder-alert"><b>⚠ ${esc(x.name)} is quiet:</b> no birds in the last ${x.hours} h, when these hours usually bring
+          about ${x.expected}. Maybe it needs filling.</p>`
+      : `<p class="msg">✓ ${esc(x.name)}: ${visitsWord(x.recent)} in the last ${x.hours} h (usually about ${x.expected}).</p>`).join("") +
+      (f.quiet && !f.quiet_feeders.length ? `<p class="feeder-alert"><b>⚠ All feeders quiet:</b> no birds in the last ${f.hours} h,
+          when these hours usually bring about ${f.expected} together.</p>` : "")
     : f.quiet ? `<p class="feeder-alert"><b>⚠ Feeder quiet:</b> no birds in the last ${f.hours} h, when these hours usually bring
         about ${f.expected}. Maybe it needs filling. Home Assistant's <b>Feeder quiet</b> sensor is on.</p>`
     : `<p class="msg">✓ Feeder busy as usual: ${visitsWord(f.recent)} in the last ${f.hours} h (usually about ${f.expected}).</p>`;
@@ -1117,6 +1126,12 @@ function patternsPage() {
   const days = () => +$(".pat-range .on").dataset.days;
   $$(".pat-range [data-days]").forEach((b) => b.addEventListener("click", () => {
     $$(".pat-range [data-days]").forEach((x) => x.classList.toggle("on", x === b)); patterns(days()); }));
+  const pick = $("#pat-feeder");
+  api("/api/feeders").then(({ feeders }) => {   // empty with a single feeder
+    pick.hidden = !feeders.length;
+    pick.innerHTML = feederOptions(feeders, pick.value);
+  });
+  pick.addEventListener("change", () => patterns(days()));
   patterns(days());
   $("#fw-csv").addEventListener("click", () => { location.href = `${BASE}/api/feederwatch?start=${$("#fw-start").value}&format=csv`; });
   feederWatch();

@@ -349,6 +349,14 @@ def feeder_filter(feeder: int | None) -> tuple[str, list[Any]]:
     return ("", []) if feeder is None else (" AND v.serial=(SELECT serial FROM feeders WHERE id=?)", [feeder])
 
 
+def feeder_serial(feeder: int | None) -> str | None:
+    """The serial number of the feeder with this id (None: all of them), or a 404."""
+    try:
+        return feeders.serial_of(db, feeder)
+    except KeyError:
+        raise HTTPException(404, "no such feeder")
+
+
 def feeder_counts(rows) -> list[dict[str, Any]]:
     """Every feeder with its number of visits in `rows`; an empty list with a single feeder."""
     n: dict[str, int] = {}
@@ -600,19 +608,21 @@ def portrait_url(trace_id: str, species: str, pick: int | None = None) -> str:
 
 
 @app.get("/api/public/collection")
-def api_public_collection(year: int | None = None):
+def api_public_collection(year: int | None = None, feeder: int | None = None):
     """Bird species with a public visit in `year` (default this year): first seen, visits, the visit with the
-    best portrait. Plus the active birds on the species list not found yet."""
+    best portrait. Plus the active birds on the species list not found yet. `feeder` keeps one feeder's visits."""
     from datetime import datetime
     year = year or datetime.now().year
     if not 2000 <= year <= 2100:
         raise HTTPException(400, "bad year")
     start, end = datetime(year, 1, 1).astimezone().timestamp(), datetime(year + 1, 1, 1).astimezone().timestamp()
+    feeder_serial(feeder)      # 404 for one that doesn't exist
+    only, only_args = feeder_filter(feeder)
     birds = {r["name"]: r for r in db.q("SELECT name, scientific, active FROM species WHERE kind='bird'")
              if r["name"] != "Unknown bird"}
     rows = db.q(f"""SELECT v.trace_id, v.ts, v.rec_conf, COALESCE(l.species, v.rec_species) shown, l.species labelled,
                            l.also FROM visits v LEFT JOIN labels l USING(trace_id)
-                    WHERE v.ts >= ? AND v.ts < ? AND {public_where()} ORDER BY v.ts""", start, end)
+                    WHERE v.ts >= ? AND v.ts < ? AND {public_where()}{only} ORDER BY v.ts""", start, end, *only_args)
     found: dict[str, dict[str, Any]] = {}
     for r in rows:
         for sp in [r["shown"], *[s for s in json.loads(r["also"] or "[]") if s != r["shown"]]]:
@@ -633,6 +643,7 @@ def api_public_collection(year: int | None = None):
             it["portrait"] = portrait_url(chosen["trace_id"], sp, chosen["id"])
     first_ts = db.one("SELECT MIN(ts) t FROM visits")["t"]
     return {"year": year, "first_year": datetime.fromtimestamp(first_ts).year if first_ts else year,
+            "feeders": [{"id": f["id"], "name": f["name"]} for f in feeders.several(db)],
             "found": sorted(({k: v for k, v in it.items() if k not in ("rank", "traces")} for it in found.values()),
                             key=lambda x: x["first"]),
             "to_find": sorted(n for n, r in birds.items() if r["active"] and n not in found)}
@@ -673,17 +684,19 @@ def api_public_flag(request: Request, trace_id: str, body: FlagIn):
 
 
 @app.get("/api/public/species-card")
-def api_public_species_card(species: str):
+def api_public_species_card(species: str, feeder: int | None = None):
     """The trading card for a species on the home page: its stats from public visits only (the same visits the
-    home page shows), its best portrait, and where to read about it."""
+    home page shows), its best portrait, and where to read about it. `feeder` counts one feeder's visits only."""
     from collections import Counter
     from datetime import datetime, timedelta
     sp = db.one("SELECT name, scientific, kind, note FROM species WHERE name=?", species)
     if not sp or sp["name"] in ("Empty", "Uncertain", "Unknown bird", "Other animal"):
         raise HTTPException(404, "not found")
+    feeder_serial(feeder)      # 404 for one that doesn't exist
+    only, only_args = feeder_filter(feeder)
     rows = db.q(f"""SELECT v.trace_id, v.ts, v.rec_conf, COALESCE(l.species, v.rec_species) shown, l.species labelled,
                            l.count, l.also FROM visits v LEFT JOIN labels l USING(trace_id)
-                    WHERE {public_where()} ORDER BY v.ts""")
+                    WHERE {public_where()}{only} ORDER BY v.ts""", *only_args)
     mine = [r for r in rows if r["shown"] == species or species in json.loads(r["also"] or "[]")]
     now = datetime.now()
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -699,7 +712,7 @@ def api_public_species_card(species: str):
     most = max([r["count"] or 1 for r in mine if r["shown"] == species] or [0])
     vlm = db.one(f"""SELECT MAX(s.count) n FROM suggestions s JOIN visits v USING(trace_id) LEFT JOIN labels l USING(trace_id)
                      WHERE {public_where()} AND s.source='vlm' AND s.bird_present=1 AND LOWER(s.species)=LOWER(?)
-                       AND l.count IS NULL""", species)
+                       AND l.count IS NULL{only}""", species, *only_args)
     most = max(most, min(vlm["n"] or 0, 20))
     totals = Counter()
     for r in rows:
@@ -1356,14 +1369,16 @@ def api_gallery(day: str | None = None, species: str | None = None, feeder: int 
 
 
 @app.get("/api/patterns")
-def api_patterns(days: int = 30):
-    """The Patterns page: visits by hour of day (last `days` days), by week, by temperature; the feeder check."""
+def api_patterns(days: int = 30, feeder: int | None = None):
+    """The Patterns page: visits by hour of day (last `days` days), by week, by temperature, for all feeders or
+    one; the feeder check, always for each of them."""
     if not 1 <= days <= 3660:
         raise HTTPException(400, "days must be 1 to 3660")
-    return {"hours": patterns.by_hour(db, days), "weeks": patterns.by_week(db),
-            "temperature": patterns.by_temperature(db, days),
+    serial = feeder_serial(feeder)
+    return {"hours": patterns.by_hour(db, days, serial=serial), "weeks": patterns.by_week(db, serial=serial),
+            "temperature": patterns.by_temperature(db, days, serial=serial),
             "temp_sensor": {"entity": settings.temp_sensor, "token": bool(settings.ha_token), "error": weather.last_error},
-            "feeder": patterns.feeder_quiet(db, settings.feeder_quiet_h)}
+            "feeder": patterns.feeders_quiet(db, settings.feeder_quiet_h)}
 
 
 @app.get("/api/ebird")
@@ -1406,6 +1421,7 @@ def api_stats():
     counts = {r["status"]: r["n"] for r in db.q("SELECT status, COUNT(*) n FROM visits GROUP BY status")}
     LIVE = "FROM labels JOIN visits USING(trace_id) WHERE excluded=0"
     labelled = db.one(f"SELECT COUNT(*) n {LIVE}")["n"]
+    by_feeder = [{k: f[k] for k in ("name", "visits")} for f in feeder_counts(db.q("SELECT serial FROM visits"))]
     TRAIN_FRAMES = "CASE WHEN train=1 THEN json_array_length(frame_ids) ELSE 0 END"   # count-only frames don't train
     frames = db.one(f"SELECT COALESCE(SUM({TRAIN_FRAMES}),0) n {LIVE}")["n"]
     count_only = db.one(f"SELECT COUNT(*) n {LIVE} AND train=0")["n"]
@@ -1419,7 +1435,7 @@ def api_stats():
         disk = {"free_gb": round(usage.free / 1024 ** 3, 1), "total_gb": round(usage.total / 1024 ** 3, 1)}
     except OSError:
         disk = None
-    return {"version": version_label, "visits": counts, "labelled_visits": labelled, "labelled_frames": frames,
+    return {"version": version_label, "visits": counts, **({"feeders": by_feeder} if by_feeder else {}), "labelled_visits": labelled, "labelled_frames": frames,
             "excluded_visits": excluded, "count_only_visits": count_only,
             "by_species": by_species,
             "vlm_agreement": (round(agree["ok"] / agree["n"], 3) if agree["n"] else None),

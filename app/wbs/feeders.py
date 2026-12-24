@@ -74,6 +74,13 @@ def of_visit(db, serial: str | None) -> dict[str, Any] | None:
     return next(({"id": f["id"], "name": f["name"]} for f in several(db) if f["serial"] == serial), None)
 
 
+def serial_of(db, feeder_id: int | None) -> str | None:
+    """The serial number behind a feeder's id, for queries. KeyError: no such feeder. None (all feeders) stays None."""
+    if feeder_id is None:
+        return None
+    return {f["id"]: f["serial"] for f in listing(db)}[feeder_id]
+
+
 def rename(db, feeder_id: int, name: str) -> bool:
     """Set a person's own name for a feeder; an empty one goes back to the bridge's. False: no such feeder."""
     with db.tx() as c:
