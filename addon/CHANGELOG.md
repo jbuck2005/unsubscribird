@@ -30,7 +30,7 @@
   confirmed Empty visits. Doubtful empties always stay in To review. **Back to review** returns one; Settings:
   *File sure Empty visits* turns it off.
 * **Home shows every visit of the day.** The kids' page only listed visits that had a clip, so on a day when the
-  camera bridge fetched few clips it said "2 visits so far today" while the gallery had 24. Visits without a clip
+  camera bridge fetched few clips it counted far fewer visits than the gallery. Visits without a clip
   now show too, with their best frame as a still picture (in the tile and the big viewer), and count on the chips,
   the bird's card and the collection book.
 * **Safer login.** After logging in you only go to a page on this site. A crafted link such as `next=/\host`

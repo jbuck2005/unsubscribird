@@ -1,7 +1,7 @@
 """Find the bird in a frame so the classifier can look at a crop instead of the whole feeder scene.
 
 1. OWL-ViT (open-vocabulary detector, "a photo of a bird" / "a photo of a squirrel") on CPU, ~1 s per frame.
-   Tested 2026-11-05 on feeder frames: finds Blue Jays reliably (also close-ups that a COCO detector called
+   In testing on feeder frames: finds Blue Jays reliably (also close-ups that a COCO detector called
    "person"), misses small birds like chickadees.
 2. If it finds nothing, the largest moving region of the frame (computed by the frame picker) - that catches
    small birds that come and go; it can't see a bird that sits still for the whole clip, which OWL-ViT does.
