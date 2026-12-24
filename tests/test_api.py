@@ -78,14 +78,16 @@ def test_species_add_and_pages():
 
 
 def test_collector_handlers_attach_snapshot_and_recent():
+    # Same camera as the other tests: they share one database, and a second serial number makes a second feeder.
+    # Tests that need two feeders bring their own database (test_feeders.py).
     col = main.collector
     rec = {"trace_id": "trace0100", "timestamp": time.time() - 50, "time": "2026-11-05T08:00:00-05:00",
            "bird": "Unidentified", "camera_name": "Bird Cam"}
-    col.on_image("cam9", b"\xff\xd8jpeg\xff\xd9")
-    col.on_last("cam9", rec)
+    col.on_image("cam", b"\xff\xd8jpeg\xff\xd9")
+    col.on_last("cam", rec)
     v = main.db.one("SELECT * FROM visits WHERE trace_id='trace0100'")
     assert v["snapshot"] and (settings.image_dir / v["snapshot"]).read_bytes().startswith(b"\xff\xd8")
-    col.on_today("cam9", {"recent": [{"trace_id": "trace0101", "time": "2026-11-05T08:05:00-05:00",
+    col.on_today("cam", {"recent": [{"trace_id": "trace0101", "time": "2026-11-05T08:05:00-05:00",
                                       "bird": "Blue Jay", "clip_url": "/local/vicohome/trace0101.mp4"}]})
     v2 = main.db.one("SELECT * FROM visits WHERE trace_id='trace0101'")
     assert v2["clip_url"] == "/local/vicohome/trace0101.mp4" and v2["status"] == "new"
