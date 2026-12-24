@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+from . import feeders
 from .species import BIRDS, NON_BIRD
 
 SCHEMA = """
@@ -25,6 +26,16 @@ CREATE TABLE IF NOT EXISTS visits (
 );
 CREATE INDEX IF NOT EXISTS visits_ts ON visits(ts);
 CREATE INDEX IF NOT EXISTS visits_status ON visits(status);
+CREATE INDEX IF NOT EXISTS visits_serial ON visits(serial, ts);
+
+-- The feeders (cameras) visits come from, matched by serial number (feeders.py). name = the bridge's,
+-- own_name = a person's, which wins.
+CREATE TABLE IF NOT EXISTS feeders (
+    id INTEGER PRIMARY KEY,
+    serial TEXT NOT NULL UNIQUE,
+    name TEXT, own_name TEXT,
+    created REAL NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS frames (
     id INTEGER PRIMARY KEY,
@@ -142,6 +153,7 @@ class DB:
                              ("triage", "TEXT"), ("triaged", "REAL")):
                 if col not in vcols:  # 0.5: live recognition result published to Home Assistant
                     c.execute(f"ALTER TABLE visits ADD COLUMN {col} {typ}")
+            feeders.backfill(c)
             scols = {r[1] for r in c.execute("PRAGMA table_info(species)")}
             if "portrait_frame" not in scols:   # 0.31: the frame a person chose as the species' picture
                 c.execute("ALTER TABLE species ADD COLUMN portrait_frame INTEGER")
@@ -192,6 +204,7 @@ class DB:
                              vicohome_bird=COALESCE(?, vicohome_bird), vicohome_conf=COALESCE(?, vicohome_conf)
                              WHERE trace_id=?""",
                           (rec.get("clip_url"), rec.get("bird"), rec.get("confidence"), rec["trace_id"]))
+            feeders.note(c, rec.get("serial"), rec.get("camera_name"))
             return new
 
     def set_visit(self, trace_id: str, **fields: Any) -> None:

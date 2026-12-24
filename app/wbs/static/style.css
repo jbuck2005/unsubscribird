@@ -193,6 +193,8 @@ tr.group.s-expected th, tr.group.s-possible th, tr.group.s-unlikely th { backgro
 .card .k { color: var(--muted); font-size: 12.5px; }
 .card .v { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .card .v.small { font-size: 14px; font-weight: 500; word-break: break-word; }
+.feederpick { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--text); max-width: 100%; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .row input, .row select { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line);
   background: var(--panel); color: var(--text); }
