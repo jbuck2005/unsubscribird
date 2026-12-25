@@ -10,7 +10,7 @@ from PIL import Image
 
 from test_detect_owlvit import FakeTensor, detector
 from test_mixed import Sink, mixed_visit
-from test_train import CENTRES, DIM, RNG, FakeEmbedder, add_visit, unit
+from test_train import CENTRES, DIM, RNG, FakeEmbedder, add_visit, centre, unit
 from wbs import birds, feederwatch, main
 from wbs.config import settings
 from wbs.detect import same_place
@@ -19,7 +19,7 @@ from wbs.recognition import Recognizer
 from wbs.train import Trainer
 
 CHICKADEE, NUTHATCH, JAY = "Black-capped Chickadee", "White-breasted Nuthatch", "Blue Jay"
-CENTRES.setdefault(NUTHATCH, RNG.normal(size=DIM))
+CENTRES.setdefault(NUTHATCH, centre(NUTHATCH))
 
 
 def clear():
