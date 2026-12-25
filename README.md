@@ -166,7 +166,11 @@ sticker for every bird found this year, and blanks for the ones on your species 
   visits too). With a single feeder none of this shows. A replaced camera counts as a second feeder. Cameras are
   told apart by serial number, which the pages never show.
 * **Review** (`/admin`): keyboard driven: Enter confirm, `/` species, `e`/`s`/`u` quick labels, `1`-`6` toggle frames,
-  `j`/`k` move, `z` zoom. ↻ swaps a blurry frame. Check labels and Exclude clean up the training data.
+  `j`/`k` move, `z` zoom. More visits load as you scroll down; Confirm all leaves those out until they have been on
+  screen. ↻ swaps a blurry frame. Check labels and Exclude clean up the training data.
+  On To review, **Hide uncertain** leaves the visits to confirm together and **Only uncertain** the ones to look at
+  closely: no guess is sure enough (Settings: *Trust the model from*, *Trust LM Studio from*), the trained model and LM
+  Studio disagree, or someone marked it Wrong bird?. Confirm all only saves what the filter shows.
   Disagree lists visits to review where the trained model and LM Studio name different things. Confirm all skips
   them (it would save LM Studio's answer unseen) until you confirm each one or change its card, and it warns about
   labelled cards with unsaved changes, which only Update saves.

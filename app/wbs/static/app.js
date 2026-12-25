@@ -33,7 +33,8 @@ const NOT_BIRDS = ["Squirrel", "Chipmunk", "Other animal"];
 const birdBoxed = (f) => f.det_source === "owlvit" && f.det_label === "bird";
 
 const Review = {
-  queue: "review", offset: 0, visits: [], focus: 0, species: [], feeder: "",   // feeder: an id, "" = all
+  queue: "review", visits: [], focus: 0, species: [], feeder: "",   // feeder: an id, "" = all
+  sure: "",   // To review only: "hide" or "only" the uncertain visits, "" = all
 
   async init() {
     this.species = await api("/api/species");
@@ -41,6 +42,21 @@ const Review = {
     $("#more").addEventListener("click", () => this.load(true));
     $("#confirm-all").addEventListener("click", () => this.confirmAll());
     document.addEventListener("keydown", (e) => this.key(e));
+    const sure = $("#r-sure");
+    sure.value = "";   // a reload can bring back the old choice
+    sure.addEventListener("change", () => { this.sure = sure.value; this.load(); });
+    // The next batch loads by itself shortly before the end of the page. The button stays for when that fails.
+    this.nearEnd = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) this.load(true); },
+      { rootMargin: "0px 0px 600px 0px" });
+    // Confirm all leaves out visits that loaded by themselves until they have been on screen.
+    this.onScreen = new IntersectionObserver((es) => {
+      for (const e of es.filter((x) => x.isIntersecting)) {
+        this.onScreen.unobserve(e.target);
+        const v = this.visits[$$(".visit").indexOf(e.target)];
+        if (v) v._below = false;
+      }
+      this.updateConfirmAll();
+    });
     const only = new URLSearchParams(location.search).get("visit");
     if (only) {   // opened from the Model page: show just this visit
       const v = await api(`/api/visits/${encodeURIComponent(only)}`);
@@ -55,6 +71,7 @@ const Review = {
     pick.hidden = !feeders.length;
     pick.innerHTML = feederOptions(feeders, this.feeder);
     pick.addEventListener("change", () => { this.feeder = pick.value; this.load(); this.counts(); });
+    sure.hidden = false;
     await this.load();
     this.counts();
     setInterval(() => this.counts(), 30000);
@@ -74,20 +91,51 @@ const Review = {
     $(".hint").innerHTML = q === "check"
       ? "Confirmed visits the latest model doubts, most doubtful first. It checked each one <b>without having seen it</b> (cross-validation). <b>Keep</b> if your label is right, type a new species and <b>Update</b> if not, or <b>Exclude</b> a visit that shouldn't train at all."
       : q === "excluded" ? "Visits kept out of counts, eBird and training. <b>Restore</b> puts one back."
-      : q === "filed" ? "Visits every signal calls Empty: nothing moved (or LM Studio saw nothing), the detector boxed nothing and the trained model agrees. They count as Empty but don't train, and their clips are deleted like confirmed Empty ones. Each morning a few of the day before come back to <b>To review</b> as training negatives. <b>Back to review</b> if one isn't empty, or <b>Confirm all</b> to make the loaded ones training data."
+      : q === "filed" ? "Visits every signal calls Empty: nothing moved (or LM Studio saw nothing), the detector boxed nothing and the trained model agrees. They count as Empty but don't train, and their clips are deleted like confirmed Empty ones. Each morning a few of the day before come back to <b>To review</b> as training negatives. <b>Back to review</b> if one isn't empty, or <b>Confirm all</b> to make the ones so far training data."
       : q === "disagree" ? "Visits to review where the trained model and LM Studio name different things, newest first. Each card starts on LM Studio's answer, so check the frames before you confirm. These are also in <b>To review</b>; a squirrel and a bird in one clip often lands here. <b>Confirm all</b> skips them: confirm each with Enter (or change the card first)."
-      : "Correct any visits that are wrong, then <b>Confirm all</b> saves every loaded visit with its current species. Only confirmed visits become training data. Frames with a ✓ are used, and only frames where the detector boxed a bird (yellow box) start ticked; click a frame to include or exclude it, ↻ to swap a blurry frame for a sharper one from the clip, ◀ ▶ to move a frame 1 s back or forward (Shift+click: 0.2 s), <b>🎞 Pick a frame from the clip</b> to step through the clip and add the exact frame on screen, or 🏷 when a frame shows another species (a squirrel in a chickadee visit). Tick <b>Count only</b> when the bird is too hidden or blurry to learn from: it still counts, but trains nothing.";
+      : "Correct any visits that are wrong, then <b>Confirm all</b> saves the visits so far with their current species. More load as you scroll down, and those count once they have been on screen. Only confirmed visits become training data. Frames with a ✓ are used, and only frames where the detector boxed a bird (yellow box) start ticked; click a frame to include or exclude it, ↻ to swap a blurry frame for a sharper one from the clip, ◀ ▶ to move a frame 1 s back or forward (Shift+click: 0.2 s), <b>🎞 Pick a frame from the clip</b> to step through the clip and add the exact frame on screen, or 🏷 when a frame shows another species (a squirrel in a chickadee visit). Tick <b>Count only</b> when the bird is too hidden or blurry to learn from: it still counts, but trains nothing.";
     $$("#queues button").forEach((b) => b.classList.toggle("on", b.dataset.q === q));
     $("#queues button.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });   // phones: the chips scroll sideways
+    $("#r-sure").hidden = q !== "review";
     this.load();
   },
 
+  // The filter applies on To review; the other queues are narrow enough already. null: every visit.
+  uncertain() { return this.queue === "review" && this.sure ? this.sure === "only" : null; },
+
   async load(more = false) {
-    if (!more) { this.offset = 0; this.visits = []; this.focus = 0; $("#visits").innerHTML = ""; }
-    const r = await api(`/api/visits?queue=${this.queue}&limit=50&offset=${this.offset}${this.only()}`);
-    this.offset += r.visits.length;
-    for (const v of r.visits) { this.visits.push(v); $("#visits").append(this.card(v, this.visits.length - 1)); }
-    $("#more").hidden = this.offset >= r.total;
+    if (more && this._loading) return;   // one batch at a time
+    const run = this._loading = {};      // a newer load (another queue or feeder) replaces this one
+    const btn = $("#more"), msg = $("#more-msg");
+    this.nearEnd.unobserve(btn);
+    if (!more) { this.visits = []; this.focus = 0; $("#visits").innerHTML = ""; this.onScreen.disconnect(); }
+    btn.hidden = true; msg.className = "msg"; msg.textContent = "Loading…";
+    this.updateConfirmAll();             // nothing to confirm while another list loads
+    const uncertain = this.uncertain();
+    let r;
+    try {
+      r = more
+        ? await api("/api/visits/more", { method: "POST", body: JSON.stringify({ queue: this.queue, limit: 50,
+            feeder: this.feeder ? +this.feeder : null, uncertain, loaded: this.visits.map((v) => v.trace_id) }) })
+        : await api(`/api/visits?queue=${this.queue}&limit=50${this.only()}${uncertain === null ? "" : `&uncertain=${uncertain}`}`);
+    } catch (err) {
+      if (run !== this._loading) return;
+      this._loading = null;
+      msg.className = "msg err"; msg.textContent = `Couldn't load ${more ? "more " : ""}visits: ${err.message}`;
+      if (more) btn.hidden = false;      // no automatic retry: the button tries again
+      return;
+    }
+    if (run !== this._loading) return;
+    this._loading = null;
+    msg.textContent = "";
+    for (const v of r.visits) {
+      this.visits.push(v);
+      const el = this.card(v, this.visits.length - 1);
+      $("#visits").append(el);
+      if (more) { v._below = true; this.onScreen.observe(el); }
+    }
+    btn.hidden = r.visits.length >= r.total;
+    if (!btn.hidden) this.nearEnd.observe(btn);
     if (!this.visits.length) $("#visits").innerHTML = `<div class="empty-state">Nothing here yet.</div>`;
     this.setFocus(this.focus, false);
     this.updateConfirmAll();
@@ -461,9 +509,11 @@ const Review = {
     this.updateConfirmAll();
   },
 
-  // Visits "Confirm all" would save: loaded, not yet labelled.
+  // Visits "Confirm all" would save: loaded, not yet labelled, and not still waiting further down the page.
   pending() {
-    return this.visits.map((v, i) => ({ v, el: $$(".visit")[i] })).filter(({ v, el }) => el && !v.label && !v.excluded);
+    const cards = $$(".visit");
+    return this.visits.map((v, i) => ({ v, el: cards[i] }))
+      .filter(({ v, el }) => el && !v.label && !v.excluded && !v._below);
   },
 
   // The model and LM Studio disagree and nobody has touched the card: Confirm all would save LM Studio's guess
@@ -498,7 +548,11 @@ const Review = {
     mark(skipped, "Skipped by Confirm all: pick a species from the list (and at least one frame, or tick Count only).");
     mark(held, "Skipped by Confirm all: the model and LM Studio disagree. Check the frames, then confirm this one (Enter).");
     mark(unsaved, "Not saved: Confirm all only saves new visits. Press Update to save your changes to this label.");
+    const later = items.splice(500).length;   // the most the server takes at once
+    const unseen = this.visits.filter((v) => v._below && !v.label && !v.excluded).length;
     const notes = [
+      later && `${later} more than fit in one go: press Confirm all again for them`,
+      unseen && `${unseen} left out: they loaded further down and haven't been on screen yet`,
       held.length && `${held.length} skipped: the model and LM Studio disagree (check each, then Enter)`,
       skipped.length && `${skipped.length} skipped: no valid species`,
       unsaved.length && `${unsaved.length} already-labelled visit(s) have unsaved changes: press Update on each`,

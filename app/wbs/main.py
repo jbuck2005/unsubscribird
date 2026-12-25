@@ -306,6 +306,15 @@ def visit_disagrees(trace_id: str, index: dict[str, str]) -> bool:
     return disagreement(model and {**model, "species": canonical(model["species"], index)}, cons)
 
 
+def visit_uncertain(trace_id: str, index: dict[str, str]) -> bool:
+    """Worth a closer look before confirming (Review's "Uncertain" filter): the combined guess on the card is
+    uncertain or not in the species list, the model and LM Studio disagree, or someone marked it Wrong bird?."""
+    d = recognizer.decide_visit(trace_id)[0]
+    return (d["source"] == "uncertain" or (d["species"] or "").strip().lower() not in index
+            or visit_disagrees(trace_id, index)
+            or db.one("SELECT 1 FROM visits WHERE trace_id=? AND flagged IS NOT NULL", trace_id) is not None)
+
+
 def visit_json(v, index: dict[str, str]) -> dict[str, Any]:
     frames = [dict(f) for f in db.q("""SELECT f.*, d.source det_source, d.label det_label, d.score det_score,
                                               d.x1, d.y1, d.x2, d.y2 FROM frames f
@@ -857,7 +866,30 @@ CHECK_JOIN = """LEFT JOIN models m ON m.active=1
 
 @app.get("/api/visits")
 def api_visits(queue: str = "review", limit: int = 20, offset: int = 0, species: str | None = None,
-               feeder: int | None = None):
+               feeder: int | None = None, uncertain: bool | None = None):
+    return visits_page(queue, limit, offset, species, feeder, uncertain)
+
+
+class MoreIn(BaseModel):
+    loaded: list[str]           # the visits already on the page
+    queue: str = "review"
+    limit: int = 20
+    feeder: int | None = None
+    uncertain: bool | None = None
+
+
+@app.post("/api/visits/more")
+def api_visits_more(body: MoreIn):
+    """The next visits of a queue: its first ones that aren't on the page yet. An offset would skip visits, because
+    labelling takes them out of the queue, and repeat some when new ones arrive. A POST, since the list gets too
+    long for a URL; it changes nothing. `total` counts what is left, these included."""
+    return visits_page(body.queue, body.limit, feeder=body.feeder, uncertain=body.uncertain,
+                       loaded=body.loaded)
+
+
+def visits_page(queue: str, limit: int, offset: int = 0, species: str | None = None, feeder: int | None = None,
+                uncertain: bool | None = None, loaded: list[str] | None = None) -> dict[str, Any]:
+    """`uncertain`: only the visits visit_uncertain() picks (True), or only the others (False)."""
     where = QUEUES.get(queue)
     if where is None:
         raise HTTPException(400, "unknown queue")
@@ -868,18 +900,22 @@ def api_visits(queue: str = "review", limit: int = 20, offset: int = 0, species:
     only, only_args = feeder_filter(feeder)
     where += only
     args += only_args
+    if loaded:
+        where += " AND v.trace_id NOT IN (SELECT value FROM json_each(?))"
+        args.append(json.dumps(loaded))
     index = species_index()
-    if queue == "disagree":   # needs the consensus, which is worked out in Python: filter, then page
+    order = ("c.p_label ASC, v.ts DESC" if queue == "check" else "v.flagged DESC" if queue == "flagged"
+             else "v.ts DESC" if queue == "disagree" else "(v.rec_source='uncertain') DESC, v.ts DESC")
+    if queue == "disagree" or uncertain is not None:   # worked out in Python: filter, then page
         ids = [r["trace_id"] for r in db.q(f"""SELECT v.trace_id FROM visits v LEFT JOIN labels l USING(trace_id)
-                                               WHERE {where} ORDER BY v.ts DESC""", *args)
-               if visit_disagrees(r["trace_id"], index)]
+                                               {CHECK_JOIN} WHERE {where} ORDER BY {order}""", *args)
+               if (queue != "disagree" or visit_disagrees(r["trace_id"], index))
+               and (uncertain is None or visit_uncertain(r["trace_id"], index) == uncertain)]
         page = ids[offset:offset + min(limit, 100)]
         rows = [db.one("SELECT * FROM visits WHERE trace_id=?", t) for t in page]
         return {"total": len(ids), "visits": [review_json(v, index) for v in rows if v]}
     total = db.one(f"SELECT COUNT(*) n FROM visits v LEFT JOIN labels l USING(trace_id) {CHECK_JOIN} WHERE {where}",
                    *args)["n"]
-    order = ("c.p_label ASC, v.ts DESC" if queue == "check" else "v.flagged DESC" if queue == "flagged"
-             else "(v.rec_source='uncertain') DESC, v.ts DESC")
     rows = db.q(f"""SELECT v.* FROM visits v LEFT JOIN labels l USING(trace_id) {CHECK_JOIN} WHERE {where}
                     ORDER BY {order} LIMIT ? OFFSET ?""", *args, min(limit, 100), offset)
     return {"total": total, "visits": [review_json(v, index) for v in rows]}
