@@ -5,6 +5,18 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-25: Two stations side by side, each with its own feeders
+
+- What: `UNSUB_FEEDERS` picks which feeders a station collects. The MQTT client id and login cookie follow `UNSUB_HA_ID`, so two stations no longer disconnect each other or log each other out. The README has a "Two stations" section.
+- Status: merged into edge (#91). 322 tests pass, and two stations ran side by side on one test broker with made-up visits. Empty setting = no change. Not proven with real cameras.
+- Next: try a second station with a real feeder.
+
+## 2026-12-25: Review loads more on scroll, and can hide uncertain visits
+
+- What: the next 50 visits load by themselves near the end of the Review page, with none skipped or repeated when I label some in between. To review has a filter: All visits, Hide uncertain, Only uncertain. Confirm all only saves what the filter shows, and leaves out auto-loaded visits until they have been on screen.
+- Status: merged into edge (#90). 318 tests pass, and it works in a browser with made-up visits. Not proven with real visits yet.
+- Next: try it on my station. When every-bird recognition is in, visits with a likely second species should count as uncertain too (`visit_uncertain` in main.py).
+
 ## 2026-12-24: Check and count each feeder separately
 
 **Changed:** `dev/feeders-separate`, on top of #87. The Feeder quiet check looks at each feeder on its own, so a busy one can't hide an empty one. In Home Assistant each feeder is its own device (last bird, last visit, species and visits today, photo, Quiet). The station's sensors keep their ids and still cover everything. Patterns and the collection book get a feeder filter, bird cards follow the home page's filter, and Status counts per feeder. eBird, FeederWatch and the trained model stay combined.
