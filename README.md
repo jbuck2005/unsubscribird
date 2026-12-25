@@ -112,6 +112,43 @@ Home Assistant login, finds the Mosquitto broker by itself and keeps clips in `/
 Documentation tab has the rest. It's quicker on an x86 mini PC than on a Raspberry Pi; on a 4 GB board such as the
 Home Assistant Green, use Docker on another computer instead.
 
+## Two stations
+
+One station handles several feeders. Run a second one when a feeder needs its own site, password, species list and
+trained model, for example at another address. Both can use the same bridge and broker, on one computer or two.
+A single station needs none of this.
+
+The second station is a second container with its own `.env`:
+
+```sh
+cp deploy/.env.example deploy/second.env     # then fill it in, with the differences below
+mkdir -p deploy/second-data deploy/second-images
+docker compose -p second -f deploy/docker-compose.yaml --env-file deploy/second.env up -d
+```
+
+Always pass `-p second`: without it, Docker takes the second station for a new version of the first and replaces it.
+
+| In `second.env` | Give it |
+|---|---|
+| `UNSUB_FEEDERS` | the feeder (or feeders) this station collects |
+| `UNSUB_HA_ID`, `UNSUB_HA_TOPIC` | a value of its own in **both**, such as `second_station`. With the same id the two stations keep disconnecting each other, and with the same topic their results mix in Home Assistant |
+| `UNSUB_CONTAINER`, `UNSUB_PORT` | another name and port |
+| `UNSUB_DATA_PATH`, `UNSUB_IMAGE_PATH` | folders of its own, never the first station's |
+| `UNSUB_SITE_NAME`, `UNSUB_ADMIN_PASSWORD` | its own name and password |
+| `UNSUB_REGION`, `UNSUB_LAT`, `UNSUB_LON`, `UNSUB_EBIRD_*` | where that feeder is |
+
+Set `UNSUB_FEEDERS` on the first station too, or it goes on collecting every feeder.
+
+`UNSUB_FEEDERS` takes names from the Vicohome app or camera serial numbers, with commas between them
+(`Garden feeder, Pond feeder`); capitals don't matter. If two cameras have the same name, rename one or use serial
+numbers. A feeder that has matched once stays when it is renamed in the app. A name that matches nothing collects
+nothing: Status shows how many of the names were found, and the log names the feeders left out. A new feeder is found
+at its first visit.
+
+Visits and labels a station already has stay there; they don't move to the other one. Each station loads its own
+models, so plan the memory for two. The list only decides what a station keeps: both still use the same broker, so
+don't give either one's broker login to someone who shouldn't see the other feeder.
+
 ## How it works
 
 * **Only labels a person confirms become training data.** Model suggestions never train anything by themselves.

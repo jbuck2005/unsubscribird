@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 from fastapi.testclient import TestClient
 
-from wbs import main
+from wbs import auth, main
 from wbs.config import settings
 
 
@@ -46,6 +46,27 @@ def test_login_cookie_and_logout():
     c.get("/logout")
     c.cookies.clear()
     assert c.get("/api/stats").status_code == 401
+
+
+def test_two_stations_on_one_computer_keep_their_own_logins(monkeypatch, tmp_path):
+    assert auth.COOKIE == auth.cookie_name("unsubscribird") == "wbs_session"      # one station: as before
+    second = auth.cookie_name("second station")
+    assert second == "wbs_session_second_station"
+    secure()
+    other = auth.Auth(tmp_path).make_cookie()                 # the first station's login, same password
+    for part in (main, auth):
+        monkeypatch.setattr(part, "COOKIE", second)
+    c = TestClient(main.app, follow_redirects=False)
+    c.cookies.set("wbs_session", other)
+    assert c.get("/api/stats").status_code == 401             # it doesn't open the second...
+    ok = c.post("/login", data={"password": "hunter2-bird", "next": "/admin"})
+    assert ok.headers["set-cookie"].startswith(f"{second}=") and c.get("/api/stats").status_code == 200
+    out = c.get("/logout").headers.get_list("set-cookie")     # ...and logging out of the second leaves it alone
+    assert out and all(h.startswith(f"{second}=") for h in out)
+    c = TestClient(main.app, follow_redirects=False)
+    c.cookies.set("wbs_session", main.auth.make_cookie())     # this station's login from before the name changed
+    assert c.get("/api/stats").status_code == 200
+    assert {h.split("=")[0] for h in c.get("/logout").headers.get_list("set-cookie")} == {second, "wbs_session"}
 
 
 def test_cookie_signature_and_expiry():

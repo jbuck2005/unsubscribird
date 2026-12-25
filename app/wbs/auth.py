@@ -11,15 +11,24 @@ import base64
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import threading
 import time
 from collections import deque
 from pathlib import Path
 
-from .config import env
+from .config import env, settings
 
-COOKIE = "wbs_session"
+
+def cookie_name(ha_id: str) -> str:
+    """Browsers share cookies between the ports of one computer, so a second station there needs its own name, or
+    logging in to one would log you out of the other."""
+    return OLD_COOKIE if ha_id == "unsubscribird" else f"{OLD_COOKIE}_{re.sub(r'[^A-Za-z0-9_-]', '_', ha_id)}"
+
+
+OLD_COOKIE = "wbs_session"
+COOKIE = cookie_name(settings.ha_id)
 MAX_AGE = 30 * 86400
 
 # Public: the kids' page and what it needs. Everything else under /admin and /api is protected.
@@ -80,6 +89,10 @@ class Auth:
             return good and user == b"admin" and int(exp) > (now or time.time())
         except (ValueError, TypeError):
             return False
+
+    def logged_in(self, cookies: dict[str, str]) -> bool:
+        """A login under the old cookie name still counts. Another station's never does: it has its own secret."""
+        return self.valid(cookies.get(COOKIE)) or self.valid(cookies.get(OLD_COOKIE))
 
     def is_public(self, path: str, everything_needs_login: bool = False) -> bool:
         if everything_needs_login:

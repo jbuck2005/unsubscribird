@@ -32,7 +32,7 @@ from . import frames as framelib
 from .collector import Collector
 from .config import OLD_NAMES_USED, settings
 from .db import DB
-from .auth import COOKIE, MAX_AGE, Auth, RateLimit
+from .auth import COOKIE, MAX_AGE, OLD_COOKIE, Auth, RateLimit
 from .bakeoff import Bakeoff
 from .detect import Detector
 from .embed import EmbedWorker, Embedder
@@ -121,7 +121,7 @@ def base_path(request: Request) -> str:
 
 
 def logged_in(request: Request) -> bool:
-    return not auth.enabled or from_ingress(request.scope) or auth.valid(request.cookies.get(COOKIE))
+    return not auth.enabled or from_ingress(request.scope) or auth.logged_in(request.cookies)
 
 
 class HostCheck(TrustedHostMiddleware):
@@ -553,9 +553,11 @@ def do_login(request: Request, password: str = Form(""), next: str = Form("/admi
 def logout(request: Request):
     base = base_path(request)
     r = RedirectResponse(f"{base}/", status_code=303)
-    r.delete_cookie(COOKIE)
-    if base:
-        r.delete_cookie(COOKIE, path=base)
+    # The old name only if it is this station's login: another one on this computer may be using it.
+    for name in {COOKIE, OLD_COOKIE} if auth.valid(request.cookies.get(OLD_COOKIE)) else {COOKIE}:
+        r.delete_cookie(name)
+        if base:
+            r.delete_cookie(name, path=base)
     return r
 
 
@@ -1471,7 +1473,9 @@ def api_stats():
         disk = {"free_gb": round(usage.free / 1024 ** 3, 1), "total_gb": round(usage.total / 1024 ** 3, 1)}
     except OSError:
         disk = None
-    return {"version": version_label, "visits": counts, **({"feeders": by_feeder} if by_feeder else {}), "labelled_visits": labelled, "labelled_frames": frames,
+    return {"version": version_label, "visits": counts, **({"feeders": by_feeder} if by_feeder else {}),
+            **({"chosen_feeders": chosen} if (chosen := feeders.choice(db, collector.wanted)) else {}),
+            "labelled_visits": labelled, "labelled_frames": frames,
             "excluded_visits": excluded, "count_only_visits": count_only,
             "by_species": by_species,
             "vlm_agreement": (round(agree["ok"] / agree["n"], 3) if agree["n"] else None),

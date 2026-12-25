@@ -38,6 +38,8 @@ class Settings:
     mqtt_port: int = field(default_factory=lambda: int(_env("UNSUB_MQTT_PORT", "1883")))
     mqtt_user: str = field(default_factory=lambda: _env("UNSUB_MQTT_USER"))
     mqtt_password: str = field(default_factory=lambda: _env("UNSUB_MQTT_PASSWORD"))
+    # Only these feeders (comma list of names or serial numbers; see feeders.accept). Empty = every feeder.
+    feeders: str = field(default_factory=lambda: _env("UNSUB_FEEDERS"))
     bridge_topic: str = field(default_factory=lambda: _env("UNSUB_BRIDGE_TOPIC", "vicohome_mqtt"))
     ha_url: str = field(default_factory=lambda: (
         _env("UNSUB_HA_URL") or f"http://{_env('UNSUB_HA_HOST', 'localhost')}:8123").rstrip("/"))

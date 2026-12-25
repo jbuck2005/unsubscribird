@@ -154,6 +154,10 @@ class DB:
                 if col not in vcols:  # 0.5: live recognition result published to Home Assistant
                     c.execute(f"ALTER TABLE visits ADD COLUMN {col} {typ}")
             feeders.backfill(c)
+            fcols = {r[1] for r in c.execute("PRAGMA table_info(feeders)")}
+            if "collected" not in fcols:   # 0.32: a station can collect only some feeders (UNSUB_FEEDERS)
+                c.execute("ALTER TABLE feeders ADD COLUMN collected INTEGER NOT NULL DEFAULT 1")
+                c.execute("ALTER TABLE feeders ADD COLUMN wanted TEXT")   # the UNSUB_FEEDERS entry it matched
             scols = {r[1] for r in c.execute("PRAGMA table_info(species)")}
             if "portrait_frame" not in scols:   # 0.31: the frame a person chose as the species' picture
                 c.execute("ALTER TABLE species ADD COLUMN portrait_frame INTEGER")

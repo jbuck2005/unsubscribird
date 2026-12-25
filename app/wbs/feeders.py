@@ -48,9 +48,57 @@ def backfill(c: sqlite3.Connection) -> None:
         note(c, r[0], named and named[0])
 
 
+def wanted_list(value: str) -> list[str]:
+    """The entries of UNSUB_FEEDERS (feeder names or serial numbers), ready to compare. Empty = every feeder."""
+    return list(dict.fromkeys(n.casefold() for n in map(clean_name, value.split(",")) if n))
+
+
+def _match(wanted: list[str], serial: str, *names: Any) -> str | None:
+    given = [serial, *(clean_name(n, serial) for n in names)]
+    return next((g.casefold() for g in given if g and g.casefold() in wanted), None)
+
+
+def choose(db, wanted: list[str]) -> None:
+    """At start-up: mark which known feeders this station collects, now that UNSUB_FEEDERS says `wanted`. Visits
+    already stored stay, whatever it says."""
+    with db.tx() as c:
+        for r in c.execute("SELECT * FROM feeders").fetchall():
+            entry = r["wanted"] if r["wanted"] in wanted else _match(wanted, r["serial"], r["name"], r["own_name"])
+            c.execute("UPDATE feeders SET wanted=?, collected=? WHERE id=?",
+                      (entry, int(not wanted or entry is not None), r["id"]))
+
+
+def accept(db, wanted: list[str], serial: str, name: Any = None) -> bool:
+    """Does this station collect the feeder? Its name isn't always known (only a new visit carries it), and then
+    the answer is no until it is. A feeder that matched once stays, also when it is renamed in the camera's app."""
+    if not wanted:
+        return True
+    r = db.one("SELECT wanted, own_name FROM feeders WHERE serial=?", serial)
+    if r and r["wanted"] in wanted:
+        return True
+    entry = _match(wanted, serial, name, r and r["own_name"])
+    if entry is None:
+        return False
+    with db.tx() as c:
+        note(c, serial, name)
+        c.execute("UPDATE feeders SET wanted=?, collected=1 WHERE serial=?", (entry, serial))
+    return True
+
+
+def choice(db, wanted: list[str]) -> dict[str, Any] | None:
+    """For the Status page: how many UNSUB_FEEDERS entries matched a feeder, and the places in the list of those
+    that didn't. Never the entries themselves, which can be serial numbers. None when it isn't set."""
+    if not wanted:
+        return None
+    seen = {r["wanted"] for r in db.q("SELECT wanted FROM feeders WHERE collected=1")}
+    missing = [i for i, w in enumerate(wanted, 1) if w not in seen]
+    return {"listed": len(wanted), "found": len(wanted) - len(missing), "not_found": missing}
+
+
 def listing(db) -> list[dict[str, Any]]:
     """Every feeder in use, in the order they were first seen: id, serial (for queries only, never sent out),
-    name to show, the bridge's name and the person's own. Two with the same name are told apart by a number."""
+    name to show, the bridge's name, the person's own, and whether the station still collects it.
+    Two with the same name are told apart by a number."""
     out, taken = [], set()
     for r in db.q(f"SELECT * FROM feeders f WHERE {IN_USE} ORDER BY id"):
         base = name = r["own_name"] or r["name"] or f"Feeder {r['id']}"
@@ -59,7 +107,7 @@ def listing(db) -> list[dict[str, Any]]:
             name, n = f"{base} ({n})", n + 1
         taken.add(name.lower())
         out.append({"id": r["id"], "serial": r["serial"], "name": name, "bridge_name": r["name"],
-                    "own_name": r["own_name"]})
+                    "own_name": r["own_name"], "collected": bool(r["collected"])})
     return out
 
 

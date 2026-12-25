@@ -6,7 +6,9 @@ from datetime import datetime
 import pytest
 from fastapi.testclient import TestClient
 
-from wbs import feeders, main, patterns
+from wbs import backfill, collector, feeders, main, patterns
+from wbs.collector import Collector
+from wbs.config import Settings
 from wbs.db import DB
 
 A, B = "SERIALAAA111", "SERIALBBB222"
@@ -312,3 +314,118 @@ def test_the_notification_names_the_quiet_feeders():
     title = env.from_string(block.split("title: >-")[1].split("message:")[0])
     assert title.render(state_attr=lambda *_: ["Garden", "Pond"]).split() == ["🪶", "Garden,", "Pond:", "quiet"]
     assert title.render(state_attr=lambda *_: None).split() == ["🪶", "The", "feeder", "is", "quiet"]
+
+
+# ---- a station that collects only some feeders (UNSUB_FEEDERS) ------------------------------------------
+
+def station(db, tmp_path, chosen, **more):
+    return Collector(Settings(data_dir=tmp_path, image_dir=tmp_path / "images", feeders=chosen, **more), db)
+
+
+def last(trace, name):
+    return {"trace_id": trace, "timestamp": time.time(), "time": "t", "camera_name": name}
+
+
+RECENT = {"recent": [{"trace_id": "traceR001", "time": "2026-11-05T08:05:00-05:00", "bird": "Blue Jay"}]}
+
+
+def stored(db):
+    return {(r["trace_id"], r["serial"]) for r in db.q("SELECT trace_id, serial FROM visits")}
+
+
+def test_without_a_choice_every_feeder_is_collected(db, tmp_path):
+    for value in ("", " , "):
+        col = station(db, tmp_path, value)
+        col.on_last(A, last("traceA001", "Garden"))
+        col.on_last(B, last("traceB001", None))
+        assert stored(db) == {("traceA001", A), ("traceB001", B)}
+        assert feeders.choice(db, col.wanted) is None
+
+
+def test_only_the_chosen_feeder_is_collected(db, tmp_path):
+    col = station(db, tmp_path, "  garden   FEEDER ")
+    for serial in (A, B):
+        col.on_today(serial, RECENT)        # no name yet: nothing is kept on a guess
+        col.on_image(serial, b"\xff\xd8jpeg")
+    assert stored(db) == set()
+    col.on_last(B, last("traceB001", "Pond feeder"))
+    assert stored(db) == set() and B not in col.latest_image and not (tmp_path / "images").exists()
+    col.on_last(A, last("traceA001", "Garden feeder"))
+    col.on_today(A, RECENT)
+    col.on_today(B, {"recent": [{**RECENT["recent"][0], "trace_id": "traceB002"}]})
+    assert stored(db) == {("traceA001", A), ("traceR001", A)}
+    assert db.one("SELECT snapshot FROM visits WHERE trace_id='traceA001'")["snapshot"]
+    assert names(db) == ["Garden feeder"]
+
+
+def test_a_chosen_feeder_stays_when_it_is_renamed_until_the_list_changes(db, tmp_path):
+    station(db, tmp_path, "Garden").on_last(A, last("traceA001", "Garden"))
+    col = station(db, tmp_path, "Garden")                       # a restart
+    col.on_last(A, last("traceA002", "New name"))
+    assert ("traceA002", A) in stored(db)
+    col = station(db, tmp_path, "Pond")
+    col.on_last(A, last("traceA003", "New name"))
+    assert ("traceA003", A) not in stored(db) and len(stored(db)) == 2     # what it had stays
+    station(db, tmp_path, "").on_last(A, last("traceA003", "New name"))
+    assert ("traceA003", A) in stored(db)
+
+
+def test_choosing_by_serial_number_or_own_name(db, tmp_path):
+    col = station(db, tmp_path, f"{A.lower()}")
+    col.on_today(A, RECENT)                                     # the serial number is known at once
+    col.on_last(B, last("traceB001", "Pond"))
+    assert stored(db) == {("traceR001", A)}
+    feeders.rename(db, 1, "Mine")
+    col = station(db, tmp_path, "mine")
+    col.on_last(A, last("traceA001", "Garden"))
+    assert ("traceA001", A) in stored(db)
+
+
+def test_a_name_that_matches_nothing_shows_without_giving_it_away(db, tmp_path, monkeypatch, caplog):
+    caplog.set_level("INFO")
+    col = station(db, tmp_path, f"Garden, {B}, Typo")
+    col.on_last(A, last("traceA001", "Garden"))
+    for trace in ("traceC001", "traceC002"):
+        col.on_last("SERIALCCC333", last(trace, "Pond"))
+    col.on_last("SERIALCCC333", last("traceC003", "Camera SERIALCCC333"))
+    monkeypatch.setattr(main, "collector", col)
+    text = client().get("/api/stats").text
+    assert json.loads(text)["chosen_feeders"] == {"listed": 3, "found": 1, "not_found": [2, 3]}
+    assert B not in text and B.lower() not in text and "SERIALCCC333" not in caplog.text
+    assert caplog.text.count("'Pond': it isn't in UNSUB_FEEDERS") == 1
+
+
+def test_a_feeder_no_longer_collected_is_not_quiet(db, tmp_path):
+    now = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0).timestamp()
+    for day in range(1, 15):
+        for i in range(8):
+            visit(db, f"tA{day}x{i}", A, name="Garden", ts=now - day * 86400 - i * 600)
+            visit(db, f"tB{day}x{i}", B, name="Pond", ts=now - day * 86400 - i * 600)
+    for i in range(8):
+        visit(db, f"tAnow{i}", A, name="Garden", ts=now - 60 - i * 600)
+    assert patterns.feeders_quiet(db, 3, now)["quiet_feeders"] == ["Pond"]
+    station(db, tmp_path, "Garden")
+    state = patterns.feeders_quiet(db, 3, now)
+    assert not state["quiet"] and state["quiet_feeders"] == [] and state["expected"] == 8
+    assert [f["quiet"] for f in state["feeders"]] == [False, False]
+    station(db, tmp_path, "")
+    assert patterns.feeders_quiet(db, 3, now)["quiet_feeders"] == ["Pond"]
+
+
+def test_each_station_has_its_own_name_at_the_broker(db, tmp_path, monkeypatch):
+    used = []
+    class Client:
+        def __init__(self, version, client_id): used.append(client_id)
+        def __getattr__(self, name): return lambda *a, **k: None
+    monkeypatch.setattr(collector.mqtt, "Client", Client)
+    monkeypatch.setattr(collector.threading, "Thread", lambda **k: type("T", (), {"start": lambda self: None})())
+    station(db, tmp_path, "").start()
+    station(db, tmp_path, "", ha_id="second_station").start()
+    assert used == ["unsubscribird", "second_station"]          # the first is what it always was
+
+
+def test_clips_without_a_feeder_are_not_seeded_into_a_chosen_station(db, monkeypatch):
+    monkeypatch.setattr(backfill, "settings", Settings(feeders="Garden"))
+    monkeypatch.setattr("sys.argv", ["backfill"])
+    with pytest.raises(SystemExit, match="nothing was added"):
+        backfill.main()

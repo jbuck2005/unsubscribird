@@ -34,13 +34,14 @@ QUIET_LOOKBACK_DAYS = 14  # "usually busy" means: on average over the last two w
 QUIET_MIN_EXPECTED = 5    # visits normally seen in the quiet hours before it counts as unusual
 
 
-def sightings(db: DB, start: float, end: float | None = None, serial: str | None = None) -> list[tuple[float, str]]:
+def sightings(db: DB, start: float, end: float | None = None, serial: str | None = None,
+              where: str = "") -> list[tuple[float, str]]:
     """(time, species) for every animal seen from `start`: each visit's species and its Also seen ones.
-    `serial` keeps one feeder's visits."""
+    `serial` keeps one feeder's visits; `where` is more SQL (" AND ...")."""
     rows = db.q(f"""SELECT v.ts, COALESCE(l.species, v.rec_species) shown, l.also FROM visits v
                    LEFT JOIN labels l USING(trace_id)
                    WHERE v.ts >= ? AND v.ts < ? AND v.excluded=0 AND (l.species IS NOT NULL OR v.rec_at IS NOT NULL)
-                   {"" if serial is None else "AND v.serial = ?"}
+                   {"" if serial is None else "AND v.serial = ?"}{where}
                    ORDER BY v.ts""", start, end or time.time() + 1, *([] if serial is None else [serial]))
     out = []
     for r in rows:
@@ -120,6 +121,10 @@ def _nearest(stamps: list[float], ts: float) -> int:
     return i if stamps[i] - ts < ts - stamps[i - 1] else i - 1
 
 
+# The quiet check leaves out feeders the station no longer collects (UNSUB_FEEDERS), or they'd be quiet for weeks.
+COLLECTED = " AND COALESCE(v.serial, '') NOT IN (SELECT serial FROM feeders WHERE collected=0)"
+
+
 def feeder_quiet(db: DB, quiet_h: float, now: float | None = None, serial: str | None = None) -> dict[str, Any]:
     """Is the feeder (all of them together, or the one with `serial`) unusually quiet? No bird visits in the last `quiet_h` hours, when the same hours of the day
     have brought at least QUIET_MIN_EXPECTED visits on average over the last two weeks."""
@@ -127,9 +132,10 @@ def feeder_quiet(db: DB, quiet_h: float, now: float | None = None, serial: str |
     if quiet_h <= 0:
         return {"quiet": False, "enabled": False}
     start = now - quiet_h * 3600
-    recent = [ts for ts, _ in sightings(db, start, now, serial)]
+    recent = [ts for ts, _ in sightings(db, start, now, serial, COLLECTED)]
     today = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0)
-    past = sightings(db, (today - timedelta(days=QUIET_LOOKBACK_DAYS)).timestamp(), today.timestamp(), serial)
+    past = sightings(db, (today - timedelta(days=QUIET_LOOKBACK_DAYS)).timestamp(), today.timestamp(), serial,
+                     COLLECTED)
     # Visits on the earlier days in the same clock window (e.g. 10:00 to 13:00), averaged per day. By the
     # clock, not seconds ago, so a change to or from daylight saving time doesn't move the window.
     def clock(ts: float) -> float:
@@ -141,7 +147,7 @@ def feeder_quiet(db: DB, quiet_h: float, now: float | None = None, serial: str |
     expected = sum(in_window(ts) for ts, _ in past) / QUIET_LOOKBACK_DAYS
     last = db.one(f"""SELECT MAX(v.ts) t FROM visits v LEFT JOIN labels l USING(trace_id)
                      WHERE v.excluded=0 AND COALESCE(l.species, v.rec_species) NOT IN ('Empty', 'Uncertain')
-                       {"" if serial is None else "AND v.serial = ?"}""", *([] if serial is None else [serial]))["t"]
+                       {"" if serial is None else "AND v.serial = ?"}{COLLECTED}""", *([] if serial is None else [serial]))["t"]
     return {"enabled": True, "quiet": not recent and expected >= QUIET_MIN_EXPECTED, "hours": quiet_h,
             "expected": round(expected, 1), "recent": len(recent), "last_visit": last}
 
@@ -155,7 +161,9 @@ def feeders_quiet(db: DB, quiet_h: float, now: float | None = None) -> dict[str,
     several = feeders.several(db)
     if not several:
         return state
-    each = [{"id": f["id"], "name": f["name"], **feeder_quiet(db, quiet_h, now, f["serial"])} for f in several]
+    off = {"enabled": False, "quiet": False}     # no longer collected: its sensor in Home Assistant goes (or stays) off
+    each = [{"id": f["id"], "name": f["name"], **(feeder_quiet(db, quiet_h, now, f["serial"]) if f["collected"] else off)}
+            for f in several]
     quiet = [f for f in each if f["quiet"]]
     if quiet and not state["quiet"]:     # the numbers beside "quiet" are then the quiet feeders' own
         state.update(quiet=True, recent=0, expected=round(sum(f["expected"] for f in quiet), 1),
