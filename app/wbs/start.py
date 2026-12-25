@@ -37,6 +37,7 @@ OPTION_ENV = {
     "ha_url": "UNSUB_HA_URL",
     "bridge_topic": "UNSUB_BRIDGE_TOPIC",
     "ha_id": "UNSUB_HA_ID",
+    "feeders": "UNSUB_FEEDERS",
     "embed_threads": "UNSUB_EMBED_THREADS",
     "detect": "UNSUB_DETECT",
     "mqtt_host": "UNSUB_MQTT_HOST",

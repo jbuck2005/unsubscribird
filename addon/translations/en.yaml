@@ -32,6 +32,9 @@ configuration:
   ha_id:
     name: Device id
     description: Home Assistant's id for the device. Pick once; changing it makes new entities.
+  feeders:
+    name: Only these feeders
+    description: Empty = every feeder. Otherwise the names from the Vicohome app (or serial numbers), with commas between them.
   embed_threads:
     name: CPU threads
     description: Threads for bird recognition. Fewer leaves more for Home Assistant; 1 on a Raspberry Pi if it still feels slow.

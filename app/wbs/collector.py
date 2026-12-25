@@ -21,6 +21,7 @@ from typing import Any
 import paho.mqtt.client as mqtt
 import requests
 
+from . import feeders
 from . import frames as framelib
 from .config import Settings
 from .db import DB
@@ -90,6 +91,9 @@ class Collector:
         self.latest_image: dict[str, tuple[bytes, float]] = {}
         self.latest_trace: dict[str, str] = {}
         self.stats = {"mqtt": "starting", "messages": 0, "clips": 0, "last_error": ""}
+        self.wanted = feeders.wanted_list(settings.feeders)     # empty = every feeder
+        self._refused: set[tuple[str, Any]] = set()             # said so in the log, once per feeder and name
+        feeders.choose(db, self.wanted)
         self.stop = threading.Event()
         self.http = requests.Session()     # only fetches clips from Home Assistant (ha_url)
         # Passed on every clip GET (see clip_get): requests lets REQUESTS_CA_BUNDLE / CURL_CA_BUNDLE override a
@@ -123,7 +127,7 @@ class Collector:
 
     # ---- MQTT -----------------------------------------------------------
     def start(self) -> None:
-        c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="unsubscribird")
+        c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=self.s.ha_id)   # with one id, a broker drops the older
         if self.s.mqtt_user:
             c.username_pw_set(self.s.mqtt_user, self.s.mqtt_password)
         c.on_connect = self._on_connect
@@ -187,6 +191,13 @@ class Collector:
         if not valid_trace(rec["trace_id"]):
             LOG.warning("Ignoring a visit with a bad trace id: %r", rec["trace_id"])
             return
+        if not feeders.accept(self.db, self.wanted, serial, rec.get("camera_name")):
+            self.latest_image.pop(serial, None)
+            name = feeders.clean_name(rec.get("camera_name"), serial)
+            if (serial, name) not in self._refused:
+                self._refused.add((serial, name))
+                LOG.info("Not collecting the feeder %s: it isn't in UNSUB_FEEDERS", repr(name) if name else "without a name")
+            return
         rec = {**rec, "serial": serial}
         if self.db.upsert_visit(rec):
             LOG.info("New visit %s at %s (Vicohome: %s)", rec["trace_id"], rec.get("time"), rec.get("bird"))
@@ -194,6 +205,8 @@ class Collector:
         self._attach_snapshot(serial, rec["trace_id"])
 
     def on_today(self, serial: str, today: dict[str, Any]) -> None:
+        if not feeders.accept(self.db, self.wanted, serial):
+            return      # not this station's, or its name isn't known yet: the bridge sends this list again
         for r in today.get("recent") or []:
             rec = record_from_recent(serial, r)
             if rec and self.db.upsert_visit(rec):

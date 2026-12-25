@@ -43,6 +43,7 @@ schema:
   ha_ca_cert: str?
   bridge_topic: str
   ha_id: match(^[a-z0-9_]+$)
+  feeders: str?
   embed_threads: int(1,16)
   detect: bool
   mqtt_host: str?

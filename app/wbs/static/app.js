@@ -796,12 +796,16 @@ function refetchInit() {
     tick();
   });
 }
+// UNSUB_FEEDERS: a name that matches nothing collects nothing, so say which one (by its place: it can be a serial number).
+const chosenFeeders = (c) => `${c.found} of ${c.listed} found` +
+  (c.not_found.length ? ` (not yet: number ${c.not_found.join(", ")} in the list)` : "");
 async function statusPage() {
   const s = await api("/api/stats");
   const v = s.visits;
   $("#status").innerHTML = [
     ["Visits", Object.values(v).reduce((a, b) => a + b, 0)],
     ...(s.feeders || []).map((f) => [`Visits, ${esc(f.name)}`, f.visits]),
+    ...(s.chosen_feeders ? [["Chosen feeders", chosenFeeders(s.chosen_feeders), true]] : []),
     ["To review", v.prelabelled || 0], ["Waiting for frames/model", (v.new || 0) + (v.frames || 0)], ["Failed", v.failed || 0],
     ["MQTT", s.collector.mqtt, true], ["Clips fetched", s.collector.clips],
     ["LM Studio", s.prelabel.lmstudio, true], ["Seconds per frame", s.prelabel.seconds_per_frame ?? "–"],
@@ -1114,7 +1118,7 @@ async function patterns(days) {
   const f = r.feeder;
   // With several feeders, a line for each: a busy one doesn't hide an empty one.
   $("#feeder").innerHTML = !f.enabled ? '<p class="msg">Feeder check is off (Settings, Patterns).</p>'
-    : f.feeders ? f.feeders.map((x) => x.quiet
+    : f.feeders ? f.feeders.filter((x) => x.enabled).map((x) => x.quiet
       ? `<p class="feeder-alert"><b>⚠ ${esc(x.name)} is quiet:</b> no birds in the last ${x.hours} h, when these hours usually bring
           about ${x.expected}. Maybe it needs filling.</p>`
       : `<p class="msg">✓ ${esc(x.name)}: ${visitsWord(x.recent)} in the last ${x.hours} h (usually about ${x.expected}).</p>`).join("") +
