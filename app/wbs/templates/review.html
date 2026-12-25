@@ -14,6 +14,11 @@
     <button data-q="excluded">Excluded <b data-count="excluded"></b></button>
   </div>
   <select id="r-feeder" class="feederpick" aria-label="Feeder" hidden></select>
+  <select id="r-sure" class="feederpick" aria-label="Uncertain visits" title="Uncertain: no guess is sure enough (Settings, Recognition), the trained model and LM Studio disagree, or someone marked it Wrong bird?" hidden>
+    <option value="">All visits</option>
+    <option value="hide">Hide uncertain</option>
+    <option value="only">Only uncertain</option>
+  </select>
   <div class="batch">
     <button class="btn primary" id="confirm-all" disabled>Confirm all</button>
     <span id="batch-msg" class="msg"></span>
@@ -27,9 +32,10 @@
     Check labels: <kbd>c</kbd> keep (label is right)
   </details>
 </div>
-<p class="hint qhint">Correct any visits that are wrong, then <b>Confirm all</b> saves every loaded visit with its current species.
+<p class="hint qhint">Correct any visits that are wrong, then <b>Confirm all</b> saves the visits so far with their current species.
+More load as you scroll down, and those count once they have been on screen.
 Only confirmed visits become training data. Frames with a ✓ are used, and only frames where the detector boxed a bird (yellow box) start ticked; click a frame to include or exclude it, ↻ to swap a blurry frame for a sharper one from the clip, ◀ ▶ to move a frame 1 s back or forward (Shift+click: 0.2 s), <b>🎞 Pick a frame from the clip</b> to step through the clip and add the exact frame on screen, or 🏷 when a frame shows another species (a squirrel in a chickadee visit).
 Tick <b>Count only</b> when the bird is too hidden or blurry to learn from: it still counts, but trains nothing.</p>
 <div id="visits"></div>
-<div class="pager"><button id="more" hidden>Load more</button></div>
+<div class="pager"><span id="more-msg" class="msg" role="status"></span> <button id="more" hidden>Load more</button></div>
 {% endblock %}
