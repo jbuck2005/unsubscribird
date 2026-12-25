@@ -4,6 +4,8 @@ Decision per visit (thresholds in config):
   1. the active trained model, if it is confident enough (it only knows species with 3+ confirmed visits);
   2. otherwise the LM Studio suggestion (consensus over frames), if confident enough (covers new species);
   3. otherwise "Uncertain" (best guess kept as an attribute); such visits go to the top of the review queue.
+A second species in the visit comes from the frames one by one (birds.py), as does the answer when the frames
+together are Uncertain or Empty only because they show different things.
 A visit is decided once the model has seen it AND LM Studio has (or `ha_wait_vlm_s` passed without it), or at once
 when the model is at least `ha_model_instant` sure. A later LM Studio answer re-decides it (see refresh).
 """
@@ -19,9 +21,9 @@ import time
 from datetime import datetime
 from typing import Any, Callable
 
-from . import feeders
+from . import birds, feeders
 from .config import Settings
-from .db import DB
+from .db import ALSO, DB
 from .prelabel import consensus
 from .species import NON_BIRD
 
@@ -226,16 +228,20 @@ class Recognizer:
 
     # ---- deciding a visit -----------------------------------------------------------
     def decide_visit(self, trace_id: str) -> tuple[dict, dict | None, dict | None]:
-        label = self.db.one("SELECT species FROM labels WHERE trace_id=?", trace_id)
+        """The visit's species, with "also" (other species in it) and "maybe" (others only Review suggests)."""
+        label = self.db.one("SELECT species, also FROM labels WHERE trace_id=?", trace_id)
         model, vlm = self.inputs(trace_id)
         if label:   # a person confirmed it: that wins
-            return {"species": label["species"], "source": "confirmed", "confidence": 1.0, "guess": None}, model, vlm
+            return {"species": label["species"], "source": "confirmed", "confidence": 1.0, "guess": None,
+                    "also": json.loads(label["also"] or "[]"), "maybe": []}, model, vlm
         v = self.db.one("SELECT quiet FROM visits WHERE trace_id=?", trace_id)
         if v and v["quiet"]:   # nothing moved in the clip
-            return {"species": "Empty", "source": "motion", "confidence": 0.9, "guess": None}, model, vlm
+            return {"species": "Empty", "source": "motion", "confidence": 0.9, "guess": None, "also": [],
+                    "maybe": []}, model, vlm
         row = self.db.one("SELECT classes FROM models WHERE active=1")
         classes = json.loads(row["classes"]) if row else None
-        return decide(model, vlm, self.s.ha_model_confidence, self.s.ha_vlm_confidence, classes), model, vlm
+        d = decide(model, vlm, self.s.ha_model_confidence, self.s.ha_vlm_confidence, classes)
+        return birds.add_others(d, birds.species_seen(birds.evidence(self.db, trace_id, self.canonical), classes)), model, vlm
 
     def inputs(self, trace_id: str) -> tuple[dict | None, dict | None]:
         model = self.db.one("SELECT * FROM suggestions WHERE trace_id=? AND source='model' ORDER BY id DESC",
@@ -275,7 +281,8 @@ class Recognizer:
     def recognize(self, v) -> dict[str, Any]:
         d, model, vlm = self.decide_visit(v["trace_id"])
         self.db.set_visit(v["trace_id"], rec_species=d["species"], rec_source=d["source"],
-                          rec_conf=d["confidence"], rec_guess=d["guess"], rec_at=time.time())
+                          rec_conf=d["confidence"], rec_guess=d["guess"], rec_also=json.dumps(d["also"]) if d["also"] else None,
+                          rec_at=time.time())
         payload = self.payload(v, d, model, vlm)
         own = feeders.of_visit(self.db, v["serial"])     # the feeder's own sensors too, with more than one
         topics = [self.t] + ([lambda sub: self.feeder_topic(own["id"], sub)] if own else [])
@@ -316,7 +323,8 @@ class Recognizer:
         for v in rows:
             d, _, _ = self.decide_visit(v["trace_id"])
             self.db.set_visit(v["trace_id"], rec_species=d["species"], rec_source=d["source"],
-                              rec_conf=d["confidence"], rec_guess=d["guess"])
+                              rec_conf=d["confidence"], rec_guess=d["guess"],
+                              rec_also=json.dumps(d["also"]) if d["also"] else None)
         if rows:
             self.publish_current()
         return len(rows)
@@ -348,7 +356,7 @@ class Recognizer:
     def payload(self, v, d, model, vlm) -> dict[str, Any]:
         feeder = feeders.of_visit(self.db, v["serial"])      # only with more than one feeder
         return {"species": d["species"], "confidence": d["confidence"], "source": d["source"], "guess": d["guess"],
-                **({"feeder": feeder["name"]} if feeder else {}),
+                "also": d.get("also", []), **({"feeder": feeder["name"]} if feeder else {}),
                 "time": v["time"] or datetime.fromtimestamp(v["ts"]).astimezone().isoformat(),
                 "trace_id": v["trace_id"], "review_url": f"{self.s.public_url}/admin?visit={v['trace_id']}",
                 "model": model, "lmstudio": vlm and {k: vlm[k] for k in ("species", "confidence")},
@@ -360,16 +368,28 @@ class Recognizer:
             return {"first_today": False, "first_ever": False}
         start = datetime.fromtimestamp(v["ts"]).astimezone().replace(hour=0, minute=0, second=0,
                                                                       microsecond=0).timestamp()
-        earlier = """SELECT 1 FROM visits v LEFT JOIN labels l USING(trace_id)
+        earlier = f"""SELECT 1 FROM visits v LEFT JOIN labels l USING(trace_id)
                      WHERE v.trace_id != ? AND v.ts < ? AND v.ts >= ? AND (v.rec_species = ? OR l.species = ?
-                       OR EXISTS (SELECT 1 FROM json_each(COALESCE(l.also, '[]')) WHERE value = ?)) LIMIT 1"""
+                       OR EXISTS (SELECT 1 FROM json_each(COALESCE({ALSO}, '[]')) WHERE value = ?)) LIMIT 1"""
         today = self.db.one(earlier, v["trace_id"], v["ts"], start, species, species, species) is None
         ever = today and self.db.one(earlier, v["trace_id"], v["ts"], 0, species, species, species) is None
         return {"first_today": today, "first_ever": ever}
 
     def species_frames(self, trace_id: str, species: str | None) -> tuple[set[int], set[int]]:
-        """(frames a person marked as `species`, frames marked as something else) on a mixed visit."""
+        """(frames that show `species`, frames that show something else) on a mixed visit: as a person marked them,
+        or before that as the station recognised them."""
         lab = self.db.one("SELECT species, frame_ids, frame_species FROM labels WHERE trace_id=?", trace_id)
+        if not lab and species:
+            v = self.db.one("SELECT rec_species, rec_also FROM visits WHERE trace_id=?", trace_id)
+            if not v or not v["rec_also"]:
+                return set(), set()
+            kinds = {v["rec_species"], *json.loads(v["rec_also"])}
+            shows: dict[int, set[str]] = {}
+            for r in birds.evidence(self.db, trace_id, self.canonical):
+                if r["species"] in kinds and r["confidence"] >= birds.RULE.frame:
+                    shows.setdefault(r["frame"], set()).add(r["species"])
+            mine = {f for f, s in shows.items() if species in s}
+            return mine, set(shows) - mine
         if not lab or not lab["frame_species"] or not species:
             return set(), set()
         fs = {int(k): s for k, s in json.loads(lab["frame_species"]).items()}
@@ -402,9 +422,9 @@ class Recognizer:
             next((r for r in rows if r["id"] not in others), None) or (rows[0] if rows else None)
 
     def also_seen(self, start: float, end: float | None = None) -> list[tuple[Any, str]]:
-        """(visit, species) for the other species a person marked on frames of mixed visits, oldest first."""
-        rows = self.db.q("""SELECT v.*, l.also FROM visits v JOIN labels l USING(trace_id)
-                            WHERE v.rec_at IS NOT NULL AND v.ts >= ? AND v.ts < ? AND l.also IS NOT NULL
+        """(visit, species) for the other species in mixed visits (a person's, or the station's until then), oldest first."""
+        rows = self.db.q(f"""SELECT v.*, {ALSO} also FROM visits v LEFT JOIN labels l USING(trace_id)
+                            WHERE v.rec_at IS NOT NULL AND v.ts >= ? AND v.ts < ? AND {ALSO} IS NOT NULL
                               AND v.excluded=0 ORDER BY v.ts""", start, end or float("inf"))
         return [(r, s) for r in rows for s in json.loads(r["also"]) if s != r["rec_species"]]
 
@@ -454,8 +474,8 @@ class Recognizer:
         rows = sorted(rows + self.also_seen(start), key=lambda rs: rs[0]["ts"])   # stable: main species first
         colours = day_colours([s for _, s in rows])
         return [{"time": r["time"] or datetime.fromtimestamp(r["ts"]).astimezone().isoformat(),
-                 "species": s, "dot": colours[s], "confidence": r["rec_conf"] if s == r["rec_species"] else 1.0,
-                 "source": r["rec_source"] if s == r["rec_species"] else "confirmed", "guess": r["rec_guess"],
+                 "species": s, "dot": colours[s], "confidence": r["rec_conf"] if s == r["rec_species"] or r["rec_source"] != "confirmed" else 1.0,
+                 "source": r["rec_source"], "guess": r["rec_guess"],
                  "trace_id": r["trace_id"], "clip_url": r["clip_url"]}
                 for r, s in reversed(rows[-25:])]
 
@@ -509,8 +529,13 @@ class Recognizer:
         if not f:
             return None
         img = Image.open(self.s.image_dir / f["path"]).convert("RGB")
-        if f["x1"] is not None:
-            img = img.crop(square_crop_box([f["x1"], f["y1"], f["x2"], f["y2"]], *img.size, margin=0.6))
+        # Two species in the frame: the box of the one asked for, which may not be the frame's main one.
+        own = self.db.one("""SELECT x1, y1, x2, y2 FROM frame_birds b WHERE frame_id=? AND n>0 AND species=? AND NOT EXISTS
+                             (SELECT 1 FROM frame_birds m WHERE m.frame_id=b.frame_id AND m.n=0 AND m.species=b.species)
+                             ORDER BY confidence DESC""", f["id"], species)
+        box = own or f
+        if box["x1"] is not None:
+            img = img.crop(square_crop_box([box["x1"], box["y1"], box["x2"], box["y2"]], *img.size, margin=0.6))
         img.thumbnail((640, 640))
         buf = io.BytesIO()
         img.save(buf, "JPEG", quality=85)

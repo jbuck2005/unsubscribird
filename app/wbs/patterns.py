@@ -23,7 +23,7 @@ import requests
 from . import feeders
 from .prefs import ENTITY_ID
 
-from .db import DB
+from .db import ALSO, DB
 
 LOG = logging.getLogger("unsub.patterns")
 NOT_SHOWN = ("Empty", "Uncertain", "Unknown bird", "Other animal")
@@ -38,7 +38,7 @@ def sightings(db: DB, start: float, end: float | None = None, serial: str | None
               where: str = "") -> list[tuple[float, str]]:
     """(time, species) for every animal seen from `start`: each visit's species and its Also seen ones.
     `serial` keeps one feeder's visits; `where` is more SQL (" AND ...")."""
-    rows = db.q(f"""SELECT v.ts, COALESCE(l.species, v.rec_species) shown, l.also FROM visits v
+    rows = db.q(f"""SELECT v.ts, COALESCE(l.species, v.rec_species) shown, {ALSO} also FROM visits v
                    LEFT JOIN labels l USING(trace_id)
                    WHERE v.ts >= ? AND v.ts < ? AND v.excluded=0 AND (l.species IS NOT NULL OR v.rec_at IS NOT NULL)
                    {"" if serial is None else "AND v.serial = ?"}{where}

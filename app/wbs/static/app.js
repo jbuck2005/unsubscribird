@@ -174,6 +174,23 @@ const Review = {
     return "";
   },
 
+  // More than one species in an unlabelled visit (v.seen): tag the frames that show another species than the visit's,
+  // and put a species without a frame of its own in Also seen. The person checks them like the species itself.
+  autoSeen(v, species) {
+    v._fs = new Map(); v._also = new Set();
+    const known = [v.best?.species, ...(v.seen?.also || [])];
+    if (!v.seen || !known.includes(species)) return;
+    const others = new Map(Object.entries(v.seen.by_frame).map(([k, s]) => [+k, s])
+      .filter(([k, s]) => s !== species && v.frames.some((f) => f.id === k)));
+    // Only when a ticked frame is left for the visit's own species: a label needs one.
+    if ([...v._frames].some((id) => !others.has(id))) {
+      v._fs = others;
+      others.forEach((_, id) => v._frames.add(id));
+    }
+    const own = new Set(v._fs.values());
+    known.forEach((s) => { if (s !== species && !own.has(s)) v._also.add(s); });
+  },
+
   card(v, i) {
     // Vicohome's own snapshot is a 640x360 thumbnail: only show it when the visit has no clip frames.
     if (v.frames.some((f) => f.kind === "clip")) v.frames = v.frames.filter((f) => f.kind === "clip");
@@ -187,10 +204,12 @@ const Review = {
     v._frames = v._preset?.frames ?? new Set(v.label ? v.label.frame_ids : this.defaultFrames(v, initial));
     // Mixed visits: frame id -> the species that frame shows instead of the visit's species.
     v._fs = v._preset?.fs ?? new Map(Object.entries(v.label?.frame_species || {}).map(([k, s]) => [+k, s]));
+    v._byHand = !!v._preset;      // redrawn after a frame swap: keep the tags as they were
     v._edited = !!v._preset?.edited;
     // Other species seen in the visit without a frame of their own (two birds in one frame). Not training data.
     v._also = new Set(v._preset?.also ?? v.label?.also_seen ?? []);
     // Count only: the species and count go into counts and eBird, the frames never train the model.
+    if (!v._preset && !v.label) this.autoSeen(v, initial);
     v._train = v._preset?.train ?? (v.label ? v.label.train !== 0 && v.label.train !== false : true);
     const byFrame = Object.fromEntries(v.suggestions.filter((s) => s.frame_id).map((s) => [s.frame_id, s]));
     const frames = v.frames.map((f, n) => {
@@ -224,7 +243,8 @@ const Review = {
         title="The model and LM Studio combined, as Home Assistant gets it">Best guess: ${esc(v.best.species)} · ${esc(from[v.best.source] || v.best.source)}${v.best.confidence != null ? " " + Math.round(v.best.confidence * 100) + "%" : ""}</span>` : "";
     // The lead guess, then the rest. On a phone the rest folds behind a "+N" button (style.css) and the
     // predictions sit under the frames, so the picture comes first.
-    const lead = bestChip || consChip;
+    const seenChip = v.seen && !v.label ? `<button type="button" class="chip sugg noseen" title="The frames show more than one species. Check the frame tags and Also seen, then confirm. Not there? Press to take it off.">+ ${esc(v.seen.also.join(", "))} ×</button>` : "";
+    const lead = (bestChip || consChip) + seenChip;
     const rest = (bestChip ? consChip : "") + altChips;
     const nRest = (rest.match(/<span class="chip /g) || []).length;
     const preds = lead || rest ? `<div class="preds">${lead}<span class="more">${rest}</span>${lead && nRest
@@ -277,6 +297,12 @@ const Review = {
       const b = e.currentTarget, open = b.closest(".preds").classList.toggle("open");
       b.setAttribute("aria-expanded", open);
     });
+    $(".noseen", el)?.addEventListener("click", (e) => {     // one press: only the visit's own species
+      e.currentTarget.remove();
+      v.seen = null; v._fs = new Map(); v._also = new Set();
+      $$(".ftag", el).forEach((t) => { t.textContent = ""; t.hidden = true; });
+      this.renderAlso(v, el); this.markEdited(v, el);
+    });
     $$(".frame .regrab", el).forEach((b) => b.addEventListener("click", (e) => {
       e.stopPropagation(); this.regrab(v, el, +b.closest(".frame").dataset.f);
     }));
@@ -304,10 +330,10 @@ const Review = {
     const alsoIn = $(".alsoin", el);
     Autocomplete.attach(alsoIn, { species: () => this.species,
       hints: () => [v.model?.species, v.bioclip?.species, ...v.suggestions.map((s) => s.species)],
-      pick: (name) => { alsoIn.value = ""; if (!v._also.has(name)) { v._also.add(name); this.renderAlso(v, el); this.markEdited(v, el); } } });
+      pick: (name) => { alsoIn.value = ""; if (!v._also.has(name)) { v._byHand = true; v._also.add(name); this.renderAlso(v, el); this.markEdited(v, el); } } });
     $(".also-chips", el).addEventListener("click", (e) => {
       const b = e.target.closest("button[data-s]");
-      if (b) { v._also.delete(b.dataset.s); this.renderAlso(v, el); this.markEdited(v, el); }
+      if (b) { v._byHand = true; v._also.delete(b.dataset.s); this.renderAlso(v, el); this.markEdited(v, el); }
     });
     this.renderAlso(v, el);
     el.classList.toggle("notrain", !v._train);
@@ -386,6 +412,7 @@ const Review = {
   },
 
   setTag(v, el, fid, name) {
+    v._byHand = true;      // a person's tags stay when the species changes
     const known = this.species.find((s) => s.name.toLowerCase() === name.toLowerCase());
     const main = ($(".actions input", el).value || "").trim().toLowerCase();
     const msg = $(".msg", el);
@@ -518,7 +545,8 @@ const Review = {
 
   // The model and LM Studio disagree and nobody has touched the card: Confirm all would save LM Studio's guess
   // unseen, so it leaves these for one-by-one review (Enter). Changing the card on purpose releases it.
-  held(v) { return !!v.disagree && !v._edited; },
+  // The same for a second species the station found: its frame tags become training data, so someone looks first.
+  held(v) { return (!!v.disagree || !!v.seen) && !v._edited; },
 
   // Labelled cards with changes (species, frames, frame tags) that only Update saves: Confirm all never does.
   unsaved() {
@@ -546,14 +574,14 @@ const Review = {
     const unsaved = this.unsaved().map(({ el }) => el);
     const mark = (els, text) => els.forEach((el) => { el.classList.add("skipped"); const m = $(".msg", el); m.className = "msg err"; m.textContent = text; });
     mark(skipped, "Skipped by Confirm all: pick a species from the list (and at least one frame, or tick Count only).");
-    mark(held, "Skipped by Confirm all: the model and LM Studio disagree. Check the frames, then confirm this one (Enter).");
+    mark(held, "Skipped by Confirm all: the model and LM Studio disagree, or there is a second species. Check the frames, then confirm this one (Enter).");
     mark(unsaved, "Not saved: Confirm all only saves new visits. Press Update to save your changes to this label.");
     const later = items.splice(500).length;   // the most the server takes at once
     const unseen = this.visits.filter((v) => v._below && !v.label && !v.excluded).length;
     const notes = [
       later && `${later} more than fit in one go: press Confirm all again for them`,
       unseen && `${unseen} left out: they loaded further down and haven't been on screen yet`,
-      held.length && `${held.length} skipped: the model and LM Studio disagree (check each, then Enter)`,
+      held.length && `${held.length} skipped: the model and LM Studio disagree, or there is a second species (check each, then Enter)`,
       skipped.length && `${skipped.length} skipped: no valid species`,
       unsaved.length && `${unsaved.length} already-labelled visit(s) have unsaved changes: press Update on each`,
     ].filter(Boolean);
@@ -598,7 +626,10 @@ const Review = {
     this.markEdited(v, el);
     if (!v.label) {
       v._frames = new Set(this.defaultFrames(v, name));
+      if (v.seen && !v._byHand) { this.autoSeen(v, name); this.renderAlso(v, el); }
       $$(".frame", el).forEach((fe) => {
+        const tag = $(".ftag", fe), sp = v._fs.get(+fe.dataset.f);
+        tag.textContent = sp || ""; tag.hidden = !sp;
         const on = v._frames.has(+fe.dataset.f);
         fe.classList.toggle("in", on); $(".tick", fe).textContent = on ? "✓" : "✕";
       });

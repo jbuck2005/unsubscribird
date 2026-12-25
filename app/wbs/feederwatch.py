@@ -16,7 +16,7 @@ import json
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from .db import DB
+from .db import ALSO, DB
 
 NOT_COUNTED = ("Empty", "Uncertain", "Unknown bird", "Other animal")
 
@@ -45,7 +45,7 @@ def count(db: DB, first_day: date, days: int = 2) -> dict[str, Any]:
     effort = []
     for d in day_list:
         start, end = day_bounds(d)
-        rows = db.q("""SELECT v.trace_id, v.ts, COALESCE(l.species, v.rec_species) shown, l.count, l.also
+        rows = db.q(f"""SELECT v.trace_id, v.ts, COALESCE(l.species, v.rec_species) shown, l.count, {ALSO} also
                        FROM visits v LEFT JOIN labels l USING(trace_id)
                        WHERE v.ts >= ? AND v.ts < ? AND v.excluded=0
                          AND (l.species IS NOT NULL OR v.rec_at IS NOT NULL) ORDER BY v.ts""", start, end)

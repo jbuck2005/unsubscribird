@@ -23,6 +23,9 @@ OWL_ID = "google/owlvit-base-patch32"
 QUERIES = ["a photo of a bird", "a photo of a squirrel"]
 LABELS = ["bird", "squirrel"]
 MIN_SCORE = 0.12
+# A second animal in the same frame: surer than the best one has to be, since weak boxes are often a perch or a shadow.
+OTHER_MIN_SCORE = 0.2
+MAX_OTHERS = 3
 
 
 def square_crop_box(box: list[float], width: int, height: int, margin: float = 0.3) -> tuple[int, int, int, int]:
@@ -34,6 +37,16 @@ def square_crop_box(box: list[float], width: int, height: int, margin: float = 0
     left = min(max(cx - side / 2, 0), width - side)
     top = min(max(cy - side / 2, 0), height - side)
     return int(left), int(top), int(left + side), int(top + side)
+
+
+def same_place(a: list[float], b: list[float]) -> bool:
+    """Do two boxes frame the same animal? They overlap a lot, or one sits mostly inside the other (a bird's head)."""
+    w = min(a[2], b[2]) - max(a[0], b[0])
+    h = min(a[3], b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0:
+        return False
+    area = [(x[2] - x[0]) * (x[3] - x[1]) for x in (a, b)]
+    return w * h > 0.4 * (sum(area) - w * h) or w * h > 0.6 * min(area)
 
 
 class Detector:
@@ -55,6 +68,12 @@ class Detector:
 
     def owl(self, img) -> dict[str, Any] | None:
         """Best bird/squirrel box as {'label','score','box' (normalised)} or None."""
+        found = self.owl_all(img)
+        return found[0] if found else None
+
+    def owl_all(self, img) -> list[dict[str, Any]]:
+        """Every bird/squirrel in the picture, surest first, one box per animal. Costs the same as one box: the model
+        looks at the whole picture once either way."""
         import torch
         with self._lock:
             self._load()
@@ -65,18 +84,24 @@ class Detector:
             # post_process_object_detection was removed in 5 (renamed post_process_grounded_object_detection).
             res = self._proc.image_processor.post_process_object_detection(
                 out, threshold=MIN_SCORE, target_sizes=torch.tensor([img.size[::-1]]))[0]
-        if not len(res["scores"]):
-            return None
-        i = int(res["scores"].argmax())
         w, h = img.size
-        x1, y1, x2, y2 = [float(v) for v in res["boxes"][i]]
-        box = [max(0.0, x1 / w), max(0.0, y1 / h), min(1.0, x2 / w), min(1.0, y2 / h)]
-        return {"label": LABELS[int(res["labels"][i])], "score": round(float(res["scores"][i]), 3), "box": box}
+        scores = [float(s) for s in res["scores"]]
+        out: list[dict[str, Any]] = []
+        for i in sorted(range(len(scores)), key=lambda i: -scores[i]):
+            if out and (scores[i] < OTHER_MIN_SCORE or len(out) > MAX_OTHERS):
+                break
+            x1, y1, x2, y2 = [float(v) for v in res["boxes"][i]]
+            box = [max(0.0, x1 / w), max(0.0, y1 / h), min(1.0, x2 / w), min(1.0, y2 / h)]
+            if not any(same_place(box, d["box"]) for d in out):
+                out.append({"label": LABELS[int(res["labels"][i])], "score": round(scores[i], 3), "box": box})
+        return out
 
     def find(self, img, motion_box_json: str | None) -> dict[str, Any] | None:
-        det = self.owl(img)
-        if det:
-            return {**det, "source": "owlvit"}
+        """The frame's main animal, with any "others" in the same frame: more OWL-ViT boxes, and a moving region
+        away from all of them (a small bird OWL-ViT missed beside a big one)."""
+        found = [{**d, "source": "owlvit"} for d in self.owl_all(img)]
         if motion_box_json:
-            return {"label": None, "score": None, "box": json.loads(motion_box_json), "source": "motion"}
-        return None
+            box = json.loads(motion_box_json)
+            if not any(same_place(box, d["box"]) for d in found):
+                found.append({"label": None, "score": None, "box": box, "source": "motion"})
+        return {**found[0], "others": found[1:]} if found else None

@@ -385,23 +385,50 @@ class Trainer:
         return row, self._cache[1]
 
     def visit_probs(self, bundle, trace_id: str) -> tuple[list[str], np.ndarray] | None:
+        """The visit as a whole: the mean over its frames."""
+        got = self.frame_probs(bundle, trace_id)
+        if got is None:
+            return None
+        return bundle["classes"], calibrate(got[1].mean(axis=0), bundle.get("temperature", 1.0))
+
+    def frame_probs(self, bundle, trace_id: str) -> tuple[list[int], np.ndarray, np.ndarray] | None:
+        """(frame ids, uncalibrated probabilities per frame, the frames' whole-picture features)."""
         frames = self.worker.visit_views(trace_id)
         if not frames:
             return None
         names, text = self.worker.embedder.text_embeddings(self.worker.species_rows())
         non_bird = {r[0] for r in self.worker.species_rows() if r[2] == "other"}
         X = np.array([frame_feature(v, zero_shot(v, names, text, non_bird)["view"]) for _, v in frames])
-        p = calibrate(bundle["clf"].predict_proba(X).mean(axis=0), bundle.get("temperature", 1.0))
-        return bundle["classes"], p
+        return [fid for fid, _ in frames], bundle["clf"].predict_proba(X), np.array([v[0] for _, v in frames])
+
+    def name_each(self, bundle, model: str, frame_ids: list[int], probs: np.ndarray, full: np.ndarray) -> None:
+        """Save what the model makes of every animal in every frame on its own (birds.py finds a second species there)."""
+        T, classes = bundle.get("temperature", 1.0), bundle["classes"]
+        rows = []
+        for fid, p, whole in zip(frame_ids, probs, full):
+            named = [(0, p)]
+            others = self.db.q("SELECT n, data FROM frame_birds WHERE frame_id=? AND n>0 ORDER BY n", fid)
+            if others:
+                X = np.array([np.concatenate([np.frombuffer(o["data"], dtype=np.float32), whole]) for o in others])
+                named += [(o["n"], q) for o, q in zip(others, bundle["clf"].predict_proba(X))]
+            for n, q in named:
+                q = calibrate(q, T)
+                top = int(np.argmax(q))
+                rows.append((fid, n, classes[top], round(float(q[top]), 3), model))
+        with self.db.tx() as c:
+            c.executemany("""INSERT INTO frame_birds(frame_id, n, species, confidence, model) VALUES (?,?,?,?,?)
+                             ON CONFLICT(frame_id, n) DO UPDATE SET species=excluded.species,
+                             confidence=excluded.confidence, model=excluded.model""", rows)
 
     def predict_visit(self, trace_id: str) -> dict[str, Any] | None:
         row, bundle = self.active()
         if not row:
             return None
-        got = self.visit_probs(bundle, trace_id)
+        got = self.frame_probs(bundle, trace_id)
         if got is None:
             return None
-        classes, p = got
+        self.name_each(bundle, f"v{row['id']}", *got)
+        classes, p = bundle["classes"], calibrate(got[1].mean(axis=0), bundle.get("temperature", 1.0))
         non_bird = {r[0] for r in self.worker.species_rows() if r[2] == "other"}
         top = int(np.argmax(p))
         result = {"bird_present": classes[top] not in non_bird, "species": classes[top],
