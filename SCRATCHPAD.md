@@ -5,6 +5,12 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-26: A private viewing portal for a rented server
+
+- What: `portal/` is a small site with a login per person behind a web application firewall. It fits next to other sites on a server, on its own subdomain. A station sends its named visits there when `UNSUB_PORTAL_URL` and `UNSUB_PORTAL_KEY` are set. Clips go without sound by default.
+- Status: merged into edge (#93). 359 tests pass, and the whole path ran with made-up visits through nginx and the firewall. Off unless set up. Not proven on a real server or with real visits.
+- Next: set up the subdomain, then a few days with the firewall only logging before it blocks.
+
 ## 2026-12-25: Every bird in every frame
 
 - What: a visit only got one species because its frames were averaged. Now each animal in each kept frame is named on its own. A second species seen in two frames counts; one clear in a single frame is only suggested. Review comes with the frame tags or Also seen filled in, and one press takes a wrong one off.
