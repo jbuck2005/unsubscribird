@@ -76,11 +76,11 @@ nano .env
 | In `.env` | |
 |---|---|
 | `PORTAL_ADDRESS` | your address, without `https://` |
-| `PORTAL_TAG` | `latest` is the newest release. `edge` has every change before it is released |
+| `PORTAL_TAG` | `latest` is the portal's newest release. `edge` has every change before it is released |
 | `COMPOSE_FILE`, `PORTAL_NETWORK` | only if step 4 says so for your web server |
 
-The portal is in the releases after 0.31.0. To use it before that, or to try changes early, put `edge` in place of
-`main` in the second line above, and set `PORTAL_TAG=edge`.
+Before the portal's first release (0.1.0), or to try changes early, put `edge` in place of `main` in the second line
+above, and set `PORTAL_TAG=edge`.
 
 Then start it:
 
@@ -254,7 +254,7 @@ curl -s -o /dev/null -w '%{http_code}\n' 'https://birds.example.org/login?x=%3Cs
 | Another site shows up | The web server has no entry for this address, or an `AAAA` record points to a server that doesn't answer for it on IPv6 |
 | 502 | The web server can't reach the portal: `docker compose ps`, and the port or network in step 4 |
 | 421 | `PORTAL_ADDRESS` isn't the address in the browser, or the web server doesn't pass on `Host` |
-| `denied` or `manifest unknown` while downloading | There is no image with that `PORTAL_TAG` |
+| `not found` while downloading | There is no image with that `PORTAL_TAG`. What is already running stays as it is |
 | No **People** link | Your login isn't an admin (step 6), or its two-step login is off |
 | The station has no **Portal** line on Status | The two lines aren't in its `.env`, or it wasn't started again with `up -d` |
 | "the portal refused the key" | A newer key was made. Make one more and give it to the station |
@@ -277,6 +277,7 @@ In the `birdportal` folder on the server (`...` stands for `docker compose exec 
 | To | |
 |---|---|
 | Update | see below |
+| See which version it is | the end of the People page, or `... version` |
 | See who has a login | the People page, or `... viewers` |
 | Invite without the page | `... invite "Robin"` prints an invitation |
 | Reset a forgotten password | invite them again with the same name; once used, it signs out their other devices. For an admin, `... invite` |
@@ -291,6 +292,9 @@ In the `birdportal` folder on the server (`...` stands for `docker compose exec 
 Visits are deleted after `PORTAL_KEEP_DAYS` (365), and the oldest first past `PORTAL_MAX_GB` (20).
 
 ### Updating
+
+The portal has a version of its own, apart from the station's, so either can be updated without the other. What changed
+is in the [changelog](CHANGELOG.md); a version that needs a newer station says so there.
 
 Nothing updates by itself. Make a backup first, then:
 

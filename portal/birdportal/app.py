@@ -27,7 +27,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import invitation, totp
+from . import invitation, totp, version_label
 from .config import settings
 from .store import KINDS, MAX_PASSWORD, MIN_PASSWORD, SESSION_S, STEP_S, VISIT_ID, Busy, NameTaken, Store
 
@@ -349,7 +349,8 @@ EMAIL = re.compile(r"[^\s@<>,;:?&\"()\[\]\\]+@[^\s@<>,;:?&\"()\[\]\\]+\.[^\s@<>,
 
 
 def people(request: Request, status: int = 200, **more):
-    return page(request, "people.html", status, **{"locked": False, "people": store.people(), "invites": store.open_invites()} | more)
+    return page(request, "people.html", status, **{"locked": False, "people": store.people(), "invites": store.open_invites(),
+                                                   "version": version_label} | more)
 
 
 def locked(request: Request, status: int = 200, **more):

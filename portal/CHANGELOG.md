@@ -1,0 +1,21 @@
+# Portal changelog
+
+The bird portal's own versions, apart from the station's ([`addon/CHANGELOG.md`](../addon/CHANGELOG.md)). The readable
+story of each is in [`RELEASES.md`](RELEASES.md).
+
+## 0.1.0
+
+The first version. It needs a station newer than 0.31.0.
+
+* **A page per day** with each visit's picture and clip, and a list of all birds so far. Every page, picture and clip
+  needs a login.
+* **Only outgoing connections from home.** The station sends named visits over HTTPS, clips without sound unless
+  `UNSUB_PORTAL_SOUND=true`, and collects what viewers reported.
+* **Wrong bird?** marks a visit on the station's Review page. **Remove** deletes it from the portal for everybody.
+* **Invitations.** An admin invites people from the People page. A temporary login works once, for 7 days, and only leads
+  to choosing a username and password.
+* **Two-step login** with any authenticator app, and recovery codes. Admins have to use it.
+* **A firewall in front** (Caddy with Coraza and the OWASP Core Rule Set). It starts by only logging what it would block.
+* **Ready-made images** for amd64 and arm64: `unsubscribird-portal` and `unsubscribird-portal-web`.
+* **Backup and restore** of the logins and the station's key.
+* **A version of its own**, at the end of the People page and from `python -m birdportal version`.

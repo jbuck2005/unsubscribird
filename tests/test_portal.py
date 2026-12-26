@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "portal"))
 os.environ["PORTAL_DATA"] = tempfile.mkdtemp(prefix="portal-test-")
 os.environ["PORTAL_ADDRESS"] = "birds.example.org"
 
+import birdportal  # noqa: E402
 from birdportal import app as site  # noqa: E402
 from birdportal import totp  # noqa: E402
 from birdportal.__main__ import main as command  # noqa: E402
@@ -260,6 +261,7 @@ def boss(store):
     assert 'action="/people/open"' in c.get("/people").text             # nor without the password
     assert c.post("/people/invite", data={"person": "Wren"}).status_code == 200 and not store.open_invites()
     assert c.post("/people/open", data={"password": "wrong"}).status_code == 401
+    assert "Portal version" not in c.get("/people").text
     assert c.post("/people/open", data={"password": PASSWORD}).headers["location"] == "/people"
     return c
 
@@ -273,6 +275,7 @@ def test_an_admin_makes_an_invitation(store, boss):
     assert unquote(link.path) == "wren+birds@example.net"
     assert parse_qs(link.query)["body"][0].replace("\r\n", "\n") == text
     assert store.check_login(login, password) == ("invite", login)
+    assert f"Portal version {birdportal.version_label}<" in boss.get("/people").text
     assert "Wren O&#39;Hara" in boss.get("/people").text and password not in boss.get("/people").text
     raw = b"".join(f.read_bytes() for f in store.path.parent.glob("portal.sqlite3*"))
     assert b"example.net" not in raw and password.encode() not in raw
@@ -542,6 +545,15 @@ def test_the_compose_files_and_the_published_images_agree():
     images = set(re.findall(r"image: ghcr\.io/jbuck2005/([\w-]+):\$\{PORTAL_TAG:-latest}", compose["compose.yaml"]))
     published = (ROOT / ".github/workflows/portal-images.yml").read_text()
     assert images == {"unsubscribird-portal", "unsubscribird-portal-web"} == set(re.findall(r"- image: ([\w-]+)", published))
+
+
+def test_the_portal_has_a_version_of_its_own(store, capsys, monkeypatch):
+    assert command(["version"]) == 0 and capsys.readouterr().out == f"{birdportal.__version__}\n"
+    for name in ("CHANGELOG.md", "RELEASES.md"):
+        assert re.search(rf"^## {re.escape(birdportal.__version__)}(\s|$)", (ROOT / "portal" / name).read_text(), re.M), name
+    monkeypatch.setenv("PORTAL_BUILD", "edge.da495c4")
+    out = subprocess.run([sys.executable, "-m", "birdportal", "version"], cwd=ROOT / "portal", capture_output=True, text=True)
+    assert out.stdout == f"{birdportal.__version__}-edge.da495c4\n"
 
 
 # ---- the station's side -----------------------------------------------------------------------------------------

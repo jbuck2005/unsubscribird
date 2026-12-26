@@ -1,0 +1,74 @@
+name: Portal release
+
+# Publishes the bird portal's images for the version in portal/birdportal/__init__.py, as :<version> and :latest:
+#   ghcr.io/<owner>/unsubscribird-portal and unsubscribird-portal-web
+# The portal is versioned apart from the station (release.yml). Like there, releases are made by hand: push a tag such as
+# portal-v0.1.0 from main. Merging to main publishes nothing.
+#
+# The same two guard rails: one portal release a day (a station release on that day doesn't count), and the GitHub Release
+# is only drafted. Publishing it is left to you.
+on:
+  push:
+    tags: ["portal-v*"]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: portal-release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0   # every tag, for the one-a-day check
+      - id: v
+        name: Which version, and does it match the tag?
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' portal/birdportal/__init__.py)
+          echo "tag $GITHUB_REF_NAME, portal $version"
+          [ "$GITHUB_REF_NAME" = "portal-v$version" ]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: One release a day
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TZ: ${{ vars.RELEASE_TZ || 'UTC' }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          python3 .github/scripts/release_guard.py --tag "$GITHUB_REF_NAME" --tz "$RELEASE_TZ" \
+            --releases "$RUNNER_TEMP/releases.json"
+
+  images:
+    needs: version
+    uses: ./.github/workflows/portal-images.yml
+    with:
+      tag: ${{ needs.version.outputs.version }}
+      latest: true
+
+  draft:
+    # Only after every image is up. Drafts the GitHub Release and never publishes it: review it and press Publish yourself.
+    # --latest=false keeps the "Latest" mark on the station's release. A re-run leaves an existing release alone.
+    needs: [version, images]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          if gh release view "portal-v$VERSION" >/dev/null 2>&1; then
+            echo "A release for portal-v$VERSION already exists: left as it is"
+            exit 0
+          fi
+          python3 .github/scripts/release_notes.py --product portal --version "$VERSION" \
+            --owner "$GITHUB_REPOSITORY_OWNER" > "$RUNNER_TEMP/notes.md"
+          gh release create "portal-v$VERSION" --draft --latest=false --verify-tag --title "Bird portal $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md"
