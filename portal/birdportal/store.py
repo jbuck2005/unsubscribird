@@ -18,7 +18,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -107,6 +107,10 @@ class Store:
         self.path = folder / "portal.sqlite3"
         self.keep_days, self.max_bytes = keep_days, max_bytes
         self._local = threading.local()
+        self.prepare()
+
+    def prepare(self) -> None:
+        """Make the tables, or bring those of an older version up to date."""
         with self.tx() as c:
             c.executescript(SCHEMA)
             have = {r["name"] for r in c.execute("PRAGMA table_info(viewers)")}
@@ -434,3 +438,37 @@ class Store:
             c.execute("DELETE FROM feedback")
         for f in self.media.iterdir():
             f.unlink(missing_ok=True)
+
+    # ---- backup -----------------------------------------------------------------------------------------
+    def backup(self) -> bytes:
+        """The logins, the station's key and what was removed here, as a small database. No visits, pictures or
+        clips: the station has those. No sign-ins and open invites either, so an old copy brings none back."""
+        with closing(sqlite3.connect(":memory:")) as copy:
+            self.conn().backup(copy)
+            for table in ("visits", "feedback", "sessions", "steps", "invites", "tries"):
+                copy.execute(f"DELETE FROM {table}")
+            copy.execute("DELETE FROM meta WHERE key='portal_id'")   # restored, it is a new portal to the station
+            copy.commit()
+            copy.execute("VACUUM")
+            return copy.serialize()
+
+    def restore(self, data: bytes) -> int:
+        """Put a backup in place of everything here. Returns how many logins it has. The station sees a new portal
+        and sends the last 30 days again. What was removed since the backup stays removed."""
+        with closing(sqlite3.connect(":memory:")) as copy:
+            try:
+                if not data.startswith(b"SQLite format 3\0"):
+                    raise ValueError
+                copy.deserialize(data)
+                if copy.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise ValueError
+                n = copy.execute("SELECT COUNT(*) FROM viewers").fetchone()[0]
+                copy.executemany("INSERT OR IGNORE INTO gone VALUES (?)", [(r["id"],) for r in self.all("SELECT id FROM gone")])
+                copy.commit()
+            except (sqlite3.Error, ValueError, OverflowError):
+                raise ValueError("That isn't a backup of a portal") from None
+            copy.backup(self.conn())
+        self.prepare()
+        for f in self.media.iterdir():
+            f.unlink(missing_ok=True)
+        return n

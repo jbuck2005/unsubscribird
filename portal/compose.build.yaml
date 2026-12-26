@@ -1,0 +1,11 @@
+# Added to compose.yaml to build the two images from a checkout of the repository instead of downloading them:
+#   COMPOSE_FILE=compose.yaml:compose.build.yaml   in .env, then  docker compose up -d --build
+services:
+  web:
+    image: birdportal-web
+    build: ./web
+  portal:
+    image: birdportal-portal
+    build:
+      context: ..
+      dockerfile: portal/Dockerfile

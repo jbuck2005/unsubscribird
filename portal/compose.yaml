@@ -1,9 +1,10 @@
-# The bird portal behind a web server that already has the web ports. Setup: portal/README.md.
-# Everything of your own goes in .env, not here.
+# The bird portal behind a web server that already has the web ports. Setup:
+#   https://github.com/jbuck2005/unsubscribird/blob/main/portal/README.md
+# Everything of your own goes in .env, not here, so a newer version of this file can simply replace it.
 name: birdportal
 services:
   web:        # the firewall: the only way in
-    build: ./web
+    image: ghcr.io/jbuck2005/unsubscribird-portal-web:${PORTAL_TAG:-latest}
     restart: unless-stopped
     environment: &settings
       PORTAL_ADDRESS: ${PORTAL_ADDRESS:?set it in .env, e.g. birds.example.org}
@@ -24,9 +25,7 @@ services:
     mem_limit: 512m
     logging: &logging {driver: json-file, options: {max-size: 5m, max-file: "2"}}
   portal:
-    build:
-      context: ..
-      dockerfile: portal/Dockerfile
+    image: ghcr.io/jbuck2005/unsubscribird-portal:${PORTAL_TAG:-latest}
     restart: unless-stopped
     environment: *settings
     volumes: ["data:/data"]

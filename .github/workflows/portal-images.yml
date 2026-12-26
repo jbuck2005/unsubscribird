@@ -1,0 +1,107 @@
+name: Portal images
+
+# Publishes the bird portal's two images (portal/), for amd64 and arm64, once the portal's own checks pass:
+#   ghcr.io/<owner>/unsubscribird-portal       the site
+#   ghcr.io/<owner>/unsubscribird-portal-web   the firewall in front of it
+# edge.yml calls it for :edge, and release.yml for :<version> and :latest.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The version written into the images
+        type: string
+        required: true
+      tag:
+        description: The tag to publish, such as edge or 0.32.0
+        type: string
+        required: true
+      latest:
+        description: Whether to publish it as :latest too
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  checks:
+    uses: ./.github/workflows/portal.yml
+
+  build:
+    needs: checks
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+        image: [unsubscribird-portal, unsubscribird-portal-web]
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+          - image: unsubscribird-portal
+            context: .
+            file: portal/Dockerfile
+          - image: unsubscribird-portal-web
+            context: portal/web
+            file: portal/web/Dockerfile
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/${{ matrix.arch }}
+          push: true
+          provenance: false
+          tags: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:${{ inputs.tag }}-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ inputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.arch }}
+
+  manifest:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: One image for both architectures
+        env:
+          OWNER: ${{ github.repository_owner }}
+          TAG: ${{ inputs.tag }}
+          ALSO: ${{ inputs.latest && 'latest' || '' }}
+        run: |
+          for image in unsubscribird-portal-web unsubscribird-portal; do
+            r=ghcr.io/${OWNER,,}/$image
+            for tag in "$TAG" $ALSO; do
+              docker buildx imagetools create -t "$r:$tag" "$r:$TAG-amd64" "$r:$TAG-arm64"
+            done
+          done
+      # A new package on GitHub starts out private, and only its owner can change that.
+      - name: Can anybody download them?
+        env:
+          OWNER: ${{ github.repository_owner }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          for image in unsubscribird-portal-web unsubscribird-portal; do
+            name=${OWNER,,}/$image
+            token=$(curl -s "https://ghcr.io/token?scope=repository:$name:pull" | jq -r '.token // empty')
+            code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" \
+              -H 'Accept: application/vnd.oci.image.index.v1+json' "https://ghcr.io/v2/$name/manifests/$TAG")
+            echo "$image: HTTP $code"
+            [ "$code" = 200 ] || echo "::warning::$image is not public yet: open the package on GitHub, then Package settings > Change visibility > Public"
+          done

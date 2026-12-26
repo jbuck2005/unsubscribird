@@ -8,6 +8,8 @@
   no-two-step "Name"   turn Name's two-step login off, for a lost phone without recovery codes
   remove "Name"        remove Name's login
   erase --yes          delete every visit, picture and clip
+  backup > file        the logins and the station's key as a file (use exec -T). Keep it private
+  restore --yes < file put a backup in place of everything here (use exec -T); the station then sends its visits again
 
 Name is what you called them in the invite.
 """
@@ -52,6 +54,14 @@ def main(args: list[str]) -> int:
         case ["erase"] if args[1:] == ["--yes"]:
             store.erase()
             print("Every visit, picture and clip is deleted")
+        case ["backup"] if len(args) == 1 and not sys.stdout.isatty():
+            sys.stdout.buffer.write(store.backup())
+        case ["restore"] if args[1:] == ["--yes"]:
+            try:
+                print(f"Restored, with {store.restore(sys.stdin.buffer.read())} login(s). Everybody has to sign in again")
+            except ValueError as why:
+                print(f"{why}. Nothing was changed")
+                return 1
         case _:
             print(__doc__)
             return 2

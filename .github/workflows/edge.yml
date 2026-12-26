@@ -3,6 +3,7 @@ name: Edge images
 # Publishes the latest commit on edge, once its tests pass, under one moving tag:
 #   ghcr.io/<owner>/amd64-unsubscribird:edge and aarch64-unsubscribird:edge
 #   ghcr.io/<owner>/unsubscribird:edge                                    (both, for docker compose)
+#   ghcr.io/<owner>/unsubscribird-portal:edge and unsubscribird-portal-web:edge   (the bird portal, portal/)
 # Each push overwrites them. No version tags, no git tags: releases still come from main (release.yml).
 # The tests run inside this workflow rather than through workflow_run, which only fires for workflows on the
 # default branch, and edge reaches main only as a release.
@@ -84,3 +85,10 @@ jobs:
           r=ghcr.io/${OWNER,,}
           docker buildx imagetools create -t "$r/unsubscribird:edge" \
             "$r/amd64-unsubscribird:edge" "$r/aarch64-unsubscribird:edge"
+
+  portal:
+    needs: tests
+    uses: ./.github/workflows/portal-images.yml
+    with:
+      version: edge.${{ github.sha }}
+      tag: edge
