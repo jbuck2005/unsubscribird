@@ -5,6 +5,13 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-26: Collection book on the portal
+- The portal now has the same collection book as the station: stickers for the birds found, blanks for the ones still to find, earlier years and a filter per feeder.
+- The station makes the book and sends it when it changes, so it also counts birds from before the portal existed. Pictures are still chosen on the station.
+- Removing a visit on the portal takes its picture out of the book at once.
+- 416 tests pass, and the real containers passed the Portal workflow with the firewall blocking. Not tried yet with real visits or on an iPhone.
+- Merged into edge (#100). Next: update the portal on the server.
+
 ## 2026-12-26: Portal gets its own version
 - The bird portal now has its own version number, changelog, release notes and releases, starting at 0.1.0. The code stays in this repo.
 - A `portal-v*` tag publishes only the portal, and a `v*` tag only the station. One release a day is counted for each.
