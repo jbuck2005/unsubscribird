@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from wbs.species import NON_BIRD, PRIVATE
+
 APP = Path(__file__).resolve().parents[1] / "app" / "wbs"
 JS = (APP / "static" / "app.js").read_text()
 
@@ -59,6 +61,25 @@ def test_animals_and_empty_ignore_the_bird_box():
                {"frame_id": 2, "bird_present": 0, "other_animal": None}])
     assert run_default(v, "Squirrel") == [1]
     assert run_default(v, "Empty") == [2]
+
+
+def test_person_ignores_the_bird_box():
+    """Someone filling the feeder while a bird sits on it: the bird's frame must not be the one that trains Person."""
+    v = visit([frame(1, "owlvit", "bird"), frame(2), frame(3)],
+              [{"frame_id": 1, "bird_present": 1, "other_animal": None},
+               {"frame_id": 2, "bird_present": 0, "other_animal": "person"},
+               {"frame_id": 3, "bird_present": 0, "other_animal": "person"}])
+    assert run_default(v, "Person") == [2, 3]
+
+
+def test_human_button_uses_the_private_label():
+    html = (APP / "templates" / "review.html").read_text()
+    button = re.search(r'<button class="btn" data-a="([^"]+)"[^>]*>Human \(h\)</button>', JS)
+    key = re.search(r'k === "h"\) \{ this\.pickSpecies\(v, el, "([^"]+)"\)', JS)
+    assert button.group(1) == key.group(1) == PRIVATE
+    assert "<kbd>h</kbd> Human" in html
+    assert 'data-a="Unknown bird"' not in JS and "Unknown bird" not in html
+    assert "Unknown bird" in [name for name, _, _ in NON_BIRD]   # still in the species box
 
 
 def test_review_help_mentions_the_yellow_box():
