@@ -5,6 +5,13 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-26: Portal images and setup guide
+- The bird portal now gets ready-made images on GitHub, like the station does. A server no longer needs a checkout or a build.
+- Rewrote the portal guide as nine steps, with a table for the problems I ran into on the first real setup.
+- Added a backup and restore for the logins and the station's key. The birds come from the station again.
+- 402 tests pass, and I tried switching a built portal to the new images and back. Publishing and a real download are still to be proven.
+- Merged into edge (#98). Next: make the two new packages public on GitHub, then switch my own server over.
+
 ## 2026-12-26: Portal admin and invitation links
 - Dropped emailing from the server, so no mail password is needed. I make an admin on the server, and the admin invites people from a People page.
 - The portal writes the invitation and opens it in my own email app. The link fills in a temporary login, which the viewer swaps for their own.
