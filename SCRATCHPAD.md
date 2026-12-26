@@ -5,6 +5,11 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-26: Set up the portal on a rented server
+- Wrote the setup process for the portal's two containers behind an existing web server. Not run on a server yet.
+- Found that the update command in `portal/README.md` failed, because `docker compose up` needs a value after `--pull`. Fixed in edge (#94).
+- Next: look at the server read-only to see which web server is in front, then pick the subdomain and start the portal.
+
 ## 2026-12-26: A private viewing portal for a rented server
 
 - What: `portal/` is a small site with a login per person behind a web application firewall. It fits next to other sites on a server, on its own subdomain. A station sends its named visits there when `UNSUB_PORTAL_URL` and `UNSUB_PORTAL_KEY` are set. Clips go without sound by default.
