@@ -5,6 +5,12 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-26: Human button on Review
+
+**Changed:** `dev/review-human-button`. The Unknown bird button on a Review card is now Human (h). It sets the private Person label. Unknown bird is still in the species box, and old labels stay as they are. Bird-boxed frames no longer start ticked for a Person visit.
+**Checked:** 418 tests pass, and I tried it in a browser with made-up visits. Not tried on a real visit with a person in it yet.
+**Next:** merged into edge (#101). Try it on a real visit with a person in it.
+
 ## 2026-12-26: Collection book on the portal
 - The portal now has the same collection book as the station: stickers for the birds found, blanks for the ones still to find, earlier years and a filter per feeder.
 - The station makes the book and sends it when it changes, so it also counts birds from before the portal existed. Pictures are still chosen on the station.
