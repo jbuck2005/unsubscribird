@@ -5,6 +5,20 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-26: Portal admin and invitation links
+- Dropped emailing from the server, so no mail password is needed. I make an admin on the server, and the admin invites people from a People page.
+- The portal writes the invitation and opens it in my own email app. The link fills in a temporary login, which the viewer swaps for their own.
+- Tightened the login limits, added a change-password form, and shortened how long an unused sign-in lasts.
+- 378 tests pass, and the real containers passed the Portal workflow. Not tried yet with a real authenticator app or on an iPhone.
+- Merged into edge (#97). Next: update the portal on the server, make the first admin and send the first invitation.
+
+## 2026-12-26: Person label and request hardening
+- Added a built-in Person label. A visit with a person in it never shows without a login, never goes to the portal, and loses its clip like an Empty one.
+- Public pages now use a random id per visit. Old clip links redirect.
+- Added a request size limit, a stricter own-site check, a real log out, no-cache headers on private answers, bounded page sizes, a short cache for the public counts, a picture check on snapshots and safe CSV cells.
+- 380 tests pass. Checked the real server and both pages in a browser with made-up visits. Not tried yet on my station, the add-on or behind my proxy.
+- Merged into edge (#96). Next: log in again, relabel any people I filed as Other animal, and check the portal drops them.
+
 ## 2026-12-26: Portal invites by email and two-step login
 - Invites are now a temporary username and password sent by email. The viewer has to swap both for their own at the first sign-in.
 - A separate short-lived container sends the email, so the portal itself still has no internet access.
