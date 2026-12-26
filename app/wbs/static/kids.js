@@ -177,7 +177,7 @@ function showClip() {
   $("#v-next").disabled = state.open === state.shown.length - 1;
   $("#v-flag").hidden = true;
   $("#v-flag-msg").hidden = true;
-  $("#v-flag-btn").disabled = !!state.flagged[v.trace_id];
+  $("#v-flag-btn").disabled = !!state.flagged[v.id];
   showCard();
 }
 
@@ -249,14 +249,14 @@ $("#v-flag-cancel").addEventListener("click", () => { $("#v-flag").hidden = true
 $("#v-flag").addEventListener("submit", async (e) => {
   e.preventDefault();
   const v = state.shown[state.open];
-  const r = await fetch(`${BASE}/api/public/flag/${encodeURIComponent(v.trace_id)}`, { method: "POST",
+  const r = await fetch(`${BASE}/api/public/flag/${encodeURIComponent(v.id)}`, { method: "POST",
     headers: { "Content-Type": "application/json" }, body: JSON.stringify({ note: $("#v-flag-note").value }) });
   $("#v-flag").hidden = true;
   $("#v-flag-note").value = "";
   const msg = $("#v-flag-msg");
   msg.hidden = false;
   msg.textContent = r.ok ? "Thanks! A grown-up will check this bird." : "Sorry, that didn't work.";
-  if (r.ok) { state.flagged[v.trace_id] = true; $("#v-flag-btn").disabled = true; }
+  if (r.ok) { state.flagged[v.id] = true; $("#v-flag-btn").disabled = true; }
 });
 function step(n) {
   const i = state.open + n;

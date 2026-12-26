@@ -240,13 +240,27 @@ sticker for every bird found this year, and blanks for the ones on your species 
 
 Everything that changes data needs the login, and has to come from one of the station's own pages: a change sent
 by a page on another site is refused (a proxy that doesn't pass the browser's `Host` on, as the example below
-does, needs `UNSUB_PUBLIC_URL` set to the address people use). Clips, frames and `/api/public/*` are public only for visits the kids' page shows; excluded and unconfirmed ones need the login.
+does, needs `UNSUB_PUBLIC_URL` set to the address people use; a proxy that serves HTTPS has to send
+`X-Forwarded-Proto`, as the example does, or have `UNSUB_PUBLIC_URL` set, because a page reached over plain HTTP
+at the same host name is counted as another site). Clips, frames and `/api/public/*` are public only for visits the kids' page shows; excluded and unconfirmed ones need the login.
 **Shown without a login** (Settings, or `UNSUB_PUBLIC_FOOTAGE`) says which visits those are: *recognised* (the
 default: as soon as the station names a bird from the species list, before anyone has looked, so a clip of a
 person the model took for a bird would show too), *confirmed* (only visits you have labelled) or *login* (nothing:
 the kids' page asks for the password as well, and so do Home Assistant's links to the pictures).
-Changing `UNSUB_ADMIN_PASSWORD` logs every device out. Wrong passwords are limited to 10 in 5 minutes per
-address; behind a reverse proxy every visitor has the proxy's address, so they share that limit. The app answers only to `UNSUB_HOST`, `UNSUB_PUBLIC_URL`'s host, localhost and `UNSUB_ALLOWED_HOSTS`. Old links redirect
+**A person at the feeder:** label the visit **Person** (in the species list of every station). Such a visit is never
+shown without a login in any of the three settings, is never sent to a portal (one already there is taken away at
+the next pass), and loses its clip like an Empty one (`UNSUB_EMPTY_CLIP_DAYS`). Home Assistant gets no picture of
+a visit the station itself named Person; a picture it was sent before you changed the label stays as its last bird
+photo until the next bird. The same holds when Person is one of several species in a visit or is marked on one
+frame. A person labelled "Other animal" is not covered: relabel those visits. Review marks them 🔒 private.
+The public pages and `/api/public/*` know a visit by a random id the station makes up, never by the camera
+service's own id; links made before that redirect.
+Changing `UNSUB_ADMIN_PASSWORD` logs every device out; **Log out** ends that device's session on the station, so a
+copy of its cookie stops working too. Wrong passwords are limited to 10 in 5 minutes per
+address; behind a reverse proxy every visitor has the proxy's address, so they share that limit (the app does not
+take a visitor's address from `X-Forwarded-For`). A request body over 1 MB is refused. Answers that need the
+login are marked `Cache-Control: private, no-store`; the public counts are kept for
+`UNSUB_PUBLIC_CACHE_SECONDS` (default 5, 0 = off), so a new visit can take that long to show. The app answers only to `UNSUB_HOST`, `UNSUB_PUBLIC_URL`'s host, localhost and `UNSUB_ALLOWED_HOSTS`. Old links redirect
 (`/?visit=` to `/admin?visit=`, `/gallery` to the kids' page, `/dataset` and so on to `/admin/...`).
 
 All pages are light from sunrise to sunset at `UNSUB_LAT`/`UNSUB_LON` (default Ottawa) and dark otherwise, worked out in

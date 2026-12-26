@@ -3,6 +3,8 @@ const BASE = document.documentElement.dataset.base || "";   // set when a proxy 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// A visit with a person in it (its species or one of several) stays private: see PRIVATE in species.py.
+const isPrivate = (species, also) => [species, ...(also || [])].some((n) => String(n || "").toLowerCase() === "person");
 const api = async (url, opts = {}) => {
   const r = await fetch(BASE + url, { headers: { "Content-Type": "application/json" }, ...opts });
   const body = await r.json().catch(() => ({}));
@@ -258,6 +260,7 @@ const Review = {
         ${v.triage === "filed" && !v.label ? '<span class="chip alt" title="Every signal called this visit Empty, so it skipped To review">filed Empty</span>' : ""}
         ${v.error ? `<span class="meta err">${esc(v.error)}</span>` : ""}
         ${v.label ? `<span class="chip label">✓ ${esc(v.label.species)}${(v.label.also || []).length ? " + " + esc(v.label.also.join(", ")) : ""}</span>` : ""}
+        ${v.label && isPrivate(v.label.species, v.label.also) ? '<span class="chip alt" title="A person is in this visit: it is never shown without a login or sent to a portal">🔒 private</span>' : ""}
         <span class="chip alt countonly-chip" title="Counted, but its frames are not training data" ${v.label && !v._train ? "" : "hidden"}>count only</span>
         <span class="chip edited" ${v._edited ? "" : "hidden"}>✎ changed</span>
         ${v.clip_href ? `<a class="meta clip" href="${BASE}${esc(v.clip_href)}" target="_blank" title="Play the clip (Save as keeps this name)">▶ ${esc(v.clip_name)}</a>` : ""}</div>
@@ -611,7 +614,8 @@ const Review = {
                                   also_seen: res.also_seen, train: res.train };
           this.setClip(v, el, res); el.classList.add("done"); this.showTrain(v, el);
           v._edited = false; const badge = $(".chip.edited", el); if (badge) badge.hidden = true;
-          m.className = "msg"; m.textContent = `Saved: ${res.species} (${res.source}${res.train ? "" : ", count only"}).`; }
+          m.className = "msg"; m.textContent = `Saved: ${res.species} (${res.source}${res.train ? "" : ", count only"}).` +
+            (isPrivate(res.species, res.also) ? " Private: never shown without a login." : ""); }
         else { el.classList.add("skipped"); m.className = "msg err"; m.textContent = res.error; }
       });
       $("#batch-msg").textContent = `Saved ${r.saved}` + (r.failed ? `, ${r.failed} failed (marked in red)` : "") + ".";
@@ -650,7 +654,8 @@ const Review = {
       this.setClip(v, el, r); this.showTrain(v, el);
       v._edited = false; const badge = $(".chip.edited", el); if (badge) badge.hidden = true;
       el.classList.add("done"); el.classList.remove("skipped");
-      msg.className = "msg"; msg.textContent = `Saved: ${r.species}${r.also.length ? " + " + r.also.join(", ") : ""} (${r.source}${r.train ? "" : ", count only: not training data"}).`;
+      msg.className = "msg"; msg.textContent = `Saved: ${r.species}${r.also.length ? " + " + r.also.join(", ") : ""} (${r.source}${r.train ? "" : ", count only: not training data"}).` +
+        (isPrivate(r.species, r.also) ? " Private: never shown without a login." : "");
       this.counts(); this.updateConfirmAll();
       this.setFocus(this.focus + 1);
     } catch (err) { msg.className = "msg err"; msg.textContent = err.message; }

@@ -48,7 +48,7 @@ PREFS = (
          "Removes the camera's dark wake-up, at the first keyframe at or after this time (keyframes are 2 s apart). "
          "New clips only: clips already cut stay as they are. 0 = no cut.", "float", 0, 10, unit="s"),
     Pref("empty_clip_days", "Clips and frames", "Delete Empty clips after",
-         "Clips of visits you confirmed as Empty, or that were filed as Empty, are deleted this many days after "
+         "Clips of visits you confirmed as Empty or Person, or that were filed as Empty, are deleted this many days after "
          "the visit (checked hourly). "
          "Their frames and labels stay, so training isn't affected. Excluded visits are kept. 0 = keep forever.",
          "int", 0, 3650, unit="days"),

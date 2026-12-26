@@ -3,6 +3,7 @@ import time
 from fastapi.testclient import TestClient
 
 from wbs import main
+from conftest import JPEG, pid
 from wbs.config import settings
 
 
@@ -83,7 +84,7 @@ def test_collector_handlers_attach_snapshot_and_recent():
     col = main.collector
     rec = {"trace_id": "trace0100", "timestamp": time.time() - 50, "time": "2026-11-05T08:00:00-05:00",
            "bird": "Unidentified", "camera_name": "Bird Cam"}
-    col.on_image("cam", b"\xff\xd8jpeg\xff\xd9")
+    col.on_image("cam", JPEG)
     col.on_last("cam", rec)
     v = main.db.one("SELECT * FROM visits WHERE trace_id='trace0100'")
     assert v["snapshot"] and (settings.image_dir / v["snapshot"]).read_bytes().startswith(b"\xff\xd8")
@@ -164,6 +165,6 @@ def test_clip_names_follow_the_detection():
     out = c.post("/api/visits/clipn1/label", json={"species": "Hairy Woodpecker", "frame_ids": [fid]}).json()
     assert out["clip_name"] == "20261105_090000_hairy-woodpecker.mp4" and out["clip_href"].endswith(out["clip_name"])
     old = client().get(v["clip_href"], follow_redirects=False)
-    assert old.status_code == 302 and old.headers["location"] == "/clips/clipn1/20261105_090000_hairy-woodpecker.mp4"
+    assert old.status_code == 302 and old.headers["location"] == f"/clips/{pid('clipn1')}/20261105_090000_hairy-woodpecker.mp4"
     r = c.get(v["clip_href"])                                  # followed: the file, under its new name
     assert r.status_code == 200 and 'filename="20261105_090000_hairy-woodpecker.mp4"' in r.headers["content-disposition"]

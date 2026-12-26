@@ -40,6 +40,7 @@ NO_CLIP_GRACE_S = 30 * 60
 STILL_BIRD_SCORE = 0.3
 QUIET_RECHECK_DAYS = 7   # at start-up, unlabelled "nothing moved" visits this recent are looked at again
 MAX_CLIP_BYTES = 200 * 1024 * 1024
+MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024     # the camera's are about 200 kB
 # MQTT is input, not truth: a trace id becomes a folder name and a clip_url is appended to Home Assistant's address.
 TRACE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 CLIP_URL = re.compile(r"/local(/[A-Za-z0-9_-]+)+\.mp4")
@@ -69,6 +70,23 @@ def save_capped(src, path: Path) -> None:
             if size > MAX_CLIP_BYTES:
                 raise RuntimeError(f"clip is over {MAX_CLIP_BYTES} bytes")
             fh.write(chunk)
+
+
+def is_picture(data: bytes) -> bool:
+    """A JPEG or PNG of a sensible size that Pillow can read. MQTT is input: whatever arrives on the image topic
+    would otherwise be saved, served as a picture and handed to the models."""
+    if not data or len(data) > MAX_SNAPSHOT_BYTES:
+        return False
+    try:
+        import io
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as img:
+            if img.format not in ("JPEG", "PNG"):
+                return False
+            img.verify()
+        return True
+    except Exception:      # Pillow raises many kinds for a broken or oversized picture
+        return False
 
 
 def clip_due(v, now: float) -> bool:
@@ -180,6 +198,10 @@ class Collector:
 
     # ---- handlers (also called directly by tests) -------------------------
     def on_image(self, serial: str, data: bytes) -> None:
+        if not is_picture(data):
+            if data:      # an empty message only clears the retained one
+                LOG.warning("Ignoring a snapshot that isn't a JPEG or PNG picture, or is over %d bytes", MAX_SNAPSHOT_BYTES)
+            return
         self.latest_image[serial] = (data, time.time())
         trace = self.latest_trace.get(serial)
         if trace:

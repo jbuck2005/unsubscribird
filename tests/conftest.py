@@ -14,9 +14,31 @@ os.environ.setdefault("UNSUB_LMSTUDIO_URL", "http://127.0.0.1:9")
 os.environ.setdefault("UNSUB_DETECT", "false")   # OWL-ViT would download a model; tests use fakes
 os.environ.setdefault("UNSUB_AUTH", "off")   # test_auth.py switches it on
 os.environ.setdefault("UNSUB_ALLOWED_HOSTS", "testserver")   # TestClient's host
+os.environ.setdefault("UNSUB_PUBLIC_CACHE_SECONDS", "0")   # public answers always fresh; test_security.py tests the cache
 
 
 import pytest  # noqa: E402
+
+
+def pid(trace: str) -> str:
+    """The public id of a visit: what pages without a login know it by."""
+    return sys.modules["wbs.main"].db.one("SELECT pid FROM visits WHERE trace_id=?", trace)["pid"]
+
+
+def trace_of(visit: dict) -> str:
+    """The trace id behind a visit in a public answer, which only carries its public id."""
+    return sys.modules["wbs.main"].db.one("SELECT trace_id FROM visits WHERE pid=?", visit["id"])["trace_id"]
+
+
+def _jpeg() -> bytes:
+    import io
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new("RGB", (16, 12), (150, 190, 225)).save(out, "JPEG")
+    return out.getvalue()
+
+
+JPEG = _jpeg()      # a real (tiny) picture: the collector refuses a snapshot that isn't one
 
 
 @pytest.fixture(autouse=True, scope="module")

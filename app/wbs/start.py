@@ -138,7 +138,10 @@ def main() -> None:
         os.environ["UNSUB_HA_TOKEN"] = token     # homeassistant_api in config.yaml: read-only use, one sensor
         Path(IMAGES).mkdir(parents=True, exist_ok=True)
         os.nice(NICE)
-    os.execvp("uvicorn", ["uvicorn", "wbs.main:app", "--host", "0.0.0.0", "--port", "8095", "--proxy-headers"])
+    # --no-proxy-headers: the address a request comes from is the connection's, whatever X-Forwarded-For says.
+    # The login limit and the Home Assistant sidebar check (main.from_ingress) go by it. Uvicorn would otherwise
+    # believe that header from anything on this machine, such as a reverse proxy passing a visitor's own on.
+    os.execvp("uvicorn", ["uvicorn", "wbs.main:app", "--host", "0.0.0.0", "--port", "8095", "--no-proxy-headers"])
 
 
 if __name__ == "__main__":

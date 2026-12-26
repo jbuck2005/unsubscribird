@@ -10,6 +10,7 @@ from fastapi.responses import PlainTextResponse
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
+from conftest import JPEG, pid, trace_of
 from wbs import collector as col
 from wbs import main
 from wbs.config import settings
@@ -93,7 +94,7 @@ def test_public_footage_needs_a_named_species(trace, species, excluded, public):
     secure()
     when = visit(trace, species, excluded)
     c = anonymous()
-    listed = [v["trace_id"] for v in c.get(f"/api/public/day?day={when.date().isoformat()}").json()["visits"]]
+    listed = [trace_of(v) for v in c.get(f"/api/public/day?day={when.date().isoformat()}").json()["visits"]]
     assert (trace in listed) == public
     # Any name is sent on to the clip's real one, but only after the access check: a hidden clip is a plain 404.
     assert c.get(f"/clips/{trace}/x.mp4", follow_redirects=True).status_code == (200 if public else 404)
@@ -298,7 +299,7 @@ def test_confirmed_only_hides_visits_nobody_has_looked_at(monkeypatch):
     monkeypatch.setattr(settings, "public_footage", "confirmed")
     assert not main.public_visit("pubrec0001")
     assert main.public_visit("pubcon0001")
-    shown = [v["trace_id"] for v in TestClient(main.app).get("/api/public/day").json()["visits"]]
+    shown = [trace_of(v) for v in TestClient(main.app).get("/api/public/day").json()["visits"]]
     assert "pubcon0001" in shown and "pubrec0001" not in shown
 
 
@@ -318,7 +319,10 @@ def test_login_for_every_page(monkeypatch):
     ({}, True),                                                           # curl, Home Assistant, scripts
     ({"Origin": "http://testserver"}, True),                              # our own page
     ({"Origin": "http://testserver:8095", "Host": "testserver:8095"}, True),
-    ({"Origin": "https://birds.example", "X-Forwarded-Host": "birds.example"}, True),   # behind a proxy
+    ({"Origin": "https://birds.example", "X-Forwarded-Host": "birds.example", "X-Forwarded-Proto": "https"}, True),   # behind a proxy
+    ({"Origin": "https://birds.example", "X-Forwarded-Host": "birds.example"}, False),  # a proxy that doesn't say https
+    ({"Origin": "https://testserver"}, False),                            # the same name over https is another site
+    ({"Origin": "http://testserver", "X-Forwarded-Proto": "https"}, False),             # and so is plain http for an https site
     ({"Origin": "http://evil.example"}, False),
     ({"Origin": "http://testserver:9000"}, False),                        # another app on the same computer
     ({"Origin": "null"}, False),
@@ -360,3 +364,238 @@ def test_temperature_sensor_must_be_an_entity_id():
     for bad in ("sensor.x/../../config", "../config", "sensor.x?y=1", "Sensor.Outdoor"):
         with pytest.raises(ValueError):
             prefs.clean(p, bad)
+
+
+# ---- a person at the feeder stays private (0.32) -------------------------------------
+def _person_visit(trace, rec_species="Blue Jay"):
+    when = visit(trace, rec_species)
+    fid = main.db.one("SELECT id FROM frames WHERE trace_id=?", trace)["id"]
+    return when, fid
+
+
+def _is_public(trace, fid):
+    c = TestClient(main.app)
+    shown = [trace_of(v) for v in c.get("/api/public/day").json()["visits"]]
+    answers = {c.get(f"/clips/{trace}/x.mp4", follow_redirects=True).status_code,
+               c.get(f"/clips/{pid(trace)}/x.mp4", follow_redirects=True).status_code,
+               c.get(f"/img/visits/{trace}/f.jpg").status_code,
+               c.get(f"/api/public/picture/{fid}").status_code}
+    assert answers in ({200}, {404}) and (trace in shown) == (answers == {200})
+    return answers == {200}
+
+
+@pytest.mark.parametrize("mode", ["recognised", "confirmed"])
+def test_a_visit_labelled_person_is_never_public(mode, monkeypatch):
+    secure()
+    monkeypatch.setattr(settings, "public_footage", mode)
+    trace = f"person-{mode}"
+    _, fid = _person_visit(trace)
+    you = logged_in()
+    own = {"Origin": "http://testserver"}
+    assert you.post(f"/api/visits/{trace}/label", headers=own, json={"species": "Blue Jay", "frame_ids": [fid]}).status_code == 200
+    assert _is_public(trace, fid)                                # a labelled bird shows in both settings
+    assert you.post(f"/api/visits/{trace}/label", headers=own, json={"species": "Person", "frame_ids": [fid]}).status_code == 200
+    assert not _is_public(trace, fid)
+    assert trace not in main.portal.wanted()                     # so the portal drops it at its next pass
+    assert you.get(f"/clips/{trace}/x.mp4", follow_redirects=True).status_code == 200     # with the login it is all there
+    assert TestClient(main.app).post(f"/api/public/flag/{trace}", json={}).status_code == 404
+    assert TestClient(main.app).get(f"/api/public/portrait/{trace}").status_code == 404
+
+
+def test_a_person_beside_a_bird_keeps_the_visit_private():
+    secure()
+    _, fid = _person_visit("person-also")
+    main.db.set_label("person-also", "Blue Jay", [fid], None, "confirmed", also_seen=["Person"])
+    assert not _is_public("person-also", fid)
+    _, fid = _person_visit("person-frame")
+    d = settings.image_dir / "visits" / "person-frame"
+    (d / "g.jpg").write_bytes(b"frame")
+    second = main.db.add_frame("person-frame", "clip", "visits/person-frame/g.jpg", "visits/person-frame/g.jpg", 2.0, 0.5, 10, 10)
+    main.db.set_label("person-frame", "Blue Jay", [fid, second], None, "confirmed", frame_species={second: "Person"})
+    assert not _is_public("person-frame", fid)
+
+
+def test_a_person_the_model_named_is_not_public_either():
+    secure()
+    _, fid = _person_visit("person-model", rec_species="Person")
+    assert not _is_public("person-model", fid)
+    _, fid = _person_visit("person-model-also")
+    main.db.set_visit("person-model-also", rec_also='["Person"]')
+    assert not _is_public("person-model-also", fid)
+
+
+def test_person_is_on_old_species_lists_too_and_not_on_the_kids_picker(tmp_path):
+    from wbs.db import DB
+    old = DB(tmp_path / "old.sqlite3")
+    with old.tx() as c:
+        c.execute("DELETE FROM species WHERE name='Person'")
+    again = DB(tmp_path / "old.sqlite3")
+    assert again.one("SELECT kind FROM species WHERE name='Person'")["kind"] == "other"
+    with again.tx() as c:                                        # someone's own "person" is kept, not doubled
+        c.execute("UPDATE species SET name='person' WHERE name='Person'")
+    assert [r["name"] for r in DB(tmp_path / "old.sqlite3").q("SELECT name FROM species WHERE LOWER(name)='person'")] == ["person"]
+    assert "Person" not in [s["name"] for s in TestClient(main.app).get("/api/public/species").json()]
+    assert "Person" in [s["name"] for s in TestClient(main.app).get("/api/species").json()]
+    assert TestClient(main.app).get("/api/public/species-card?species=Person").status_code == 404
+
+
+# ---- public pages know a visit by a random id, not the camera cloud's (0.32) ---------
+def test_public_answers_hold_no_trace_id():
+    secure()
+    visit("cloudid0000000001", "Blue Jay")
+    main.db.set_label("cloudid0000000001", "Blue Jay", [], None, "confirmed")
+    c = anonymous()
+    for url in ("/api/public/day", "/api/public/collection", "/api/public/species-card?species=Blue%20Jay"):
+        assert "cloudid" not in c.get(url).text, url
+    tile = next(v for v in c.get("/api/public/day").json()["visits"] if trace_of(v) == "cloudid0000000001")
+    assert len(tile["id"]) == 16 and tile["clip"].startswith(f"/clips/{tile['id']}/")
+    assert c.get(tile["clip"]).status_code == 200 and c.get(tile["poster"]).content == b"frame"
+    old = c.get("/clips/cloudid0000000001/x.mp4")               # a link from before still plays: sent on to the new one
+    assert old.status_code == 302 and old.headers["location"] == tile["clip"]
+    assert c.post(f"/api/public/flag/{tile['id']}", json={}).status_code == 200
+
+
+def test_old_visits_get_a_public_id(tmp_path):
+    from wbs.db import DB
+    db = DB(tmp_path / "ids.sqlite3")
+    for t in ("idsold1", "idsold2"):
+        db.upsert_visit({"trace_id": t, "timestamp": 1.0})
+    with db.tx() as c:
+        c.execute("UPDATE visits SET pid=NULL")
+    ids = [r["pid"] for r in DB(tmp_path / "ids.sqlite3").q("SELECT pid FROM visits")]
+    assert len(set(ids)) == 2 and all(len(i) == 16 for i in ids)
+
+
+def test_public_pictures_are_only_kept_frames_of_public_visits():
+    secure()
+    visit("pic-hidden", "Uncertain")
+    visit("pic-shown", "Blue Jay")
+    hidden = main.db.one("SELECT id FROM frames WHERE trace_id='pic-hidden'")["id"]
+    shown = main.db.one("SELECT id FROM frames WHERE trace_id='pic-shown'")["id"]
+    c = anonymous()
+    assert c.get(f"/api/public/picture/{hidden}").status_code == 404 and c.get("/api/public/picture/999999").status_code == 404
+    assert c.get(f"/api/public/picture/{shown}").status_code == 200
+    with main.db.tx() as cx:
+        cx.execute("UPDATE frames SET rejected=1 WHERE id=?", (shown,))
+    assert c.get(f"/api/public/picture/{shown}").status_code == 404
+
+
+# ---- request size, logout, caches, limits (0.32) --------------------------------------
+def test_an_oversized_request_is_refused_before_it_is_read():
+    secure()
+    visit("big-body", "Blue Jay")
+    c = anonymous()
+    big = b'{"note": "' + b"A" * (main.MAX_BODY + 10) + b'"}'
+    json_type = {"Content-Type": "application/json"}
+    assert c.post("/api/public/flag/big-body", content=big, headers=json_type).status_code == 413
+    assert c.post("/api/public/flag/big-body", content=iter([big[:1000], big[1000:]]), headers=json_type).status_code == 413  # no length given
+    assert c.post("/login", data={"password": "B" * (main.MAX_BODY + 10)}).status_code == 413
+    assert main.db.one("SELECT flagged FROM visits WHERE trace_id='big-body'")["flagged"] is None
+    assert c.post("/api/public/flag/big-body", content=iter([b'{"note":', b' "jay"}']), headers=json_type).status_code == 200
+    assert c.post("/api/public/flag/big-body", json={"note": "x" * 5000}).status_code == 422
+
+
+def test_logging_out_ends_the_session_for_copies_of_the_cookie_too():
+    secure()
+    you = logged_in()
+    copy = you.cookies.get(main.COOKIE)
+    other = logged_in()                                          # another device stays logged in
+    assert you.get("/logout").status_code == 303
+    thief = anonymous()
+    thief.cookies.set(main.COOKIE, copy)
+    assert thief.get("/api/stats").status_code == 401
+    assert other.get("/api/stats").status_code == 200
+    before = dict(main.auth.ended())
+    main.auth.end("not-a-cookie")                                # only our own cookies are noted
+    main.auth.end(main.auth.make_cookie(now=time.time() - main.MAX_AGE - 5))
+    assert main.auth.ended() == before
+    fresh = type(main.auth)(settings.data_dir)                   # the list is on disk: a restart keeps it
+    assert not fresh.valid(copy) and fresh.valid(other.cookies.get(main.COOKIE))
+
+
+def test_a_cookie_without_a_session_number_is_not_accepted():
+    import base64
+    import hashlib
+    import hmac
+    secure()
+    msg = f"admin|{int(time.time()) + 3600}".encode()            # the form before 0.32
+    old = base64.urlsafe_b64encode(msg + b"|" + hmac.new(main.auth.key(), msg, hashlib.sha256).digest()).decode()
+    assert not main.auth.valid(old)
+
+
+def test_nothing_behind_the_login_may_be_kept_by_a_cache():
+    secure()
+    visit("cache-hidden", "Uncertain")
+    visit("cache-shown", "Blue Jay")
+    you, anyone = logged_in(), anonymous()
+    for url in ("/api/stats", "/admin", "/api/visits?queue=all"):
+        assert you.get(url).headers["cache-control"] == "private, no-store", url
+    assert anyone.get("/api/stats").headers["cache-control"] == "private, no-store"      # the refusal too
+    for url in ("/img/visits/cache-hidden/f.jpg", f"/clips/{pid('cache-hidden')}/x.mp4"):
+        assert you.get(url, follow_redirects=True).headers["cache-control"] == "private", url
+    for url in ("/", "/api/public/day", "/static/style.css", "/img/visits/cache-shown/f.jpg"):
+        assert "private" not in anyone.get(url).headers.get("cache-control", ""), url
+
+
+def test_queue_pages_and_names_have_limits():
+    for i in range(3):
+        visit(f"lim{i}", "Blue Jay")
+    c = TestClient(main.app)
+    assert c.get("/api/visits?queue=all&limit=-1").json()["visits"] == []
+    assert len(c.get("/api/visits?queue=all&limit=2&offset=-5").json()["visits"]) == 2
+    assert c.post("/api/visits/more", json={"loaded": [], "queue": "all", "limit": -1}).json()["visits"] == []
+    assert c.post("/api/species", json={"name": "x" * 81}).status_code == 422
+    assert c.post("/api/species", json={"name": "Limpkin", "scientific": "x" * 121}).status_code == 422
+
+
+def test_public_answers_are_kept_for_a_few_seconds(monkeypatch):
+    visit("kept1", "Blue Jay")
+    monkeypatch.setattr(main.public_cache, "seconds", 60.0)
+    main.public_cache.clear()
+    c = TestClient(main.app)
+    count = lambda: c.get("/api/public/day").json()["counts"].get("Blue Jay", 0)  # noqa: E731
+    n = count()
+    visit("kept2", "Blue Jay")                                   # the camera brought one in: shows a moment later
+    assert count() == n
+    for odd in ("No such bird", "Another one"):                  # made-up names share one kept answer
+        assert c.get(f"/api/public/day?species={odd}").json() == {**c.get("/api/public/day?species=x").json(), "species": odd}
+    assert len(main.public_cache._kept) == 2
+    assert c.post("/api/visits/kept2/exclude", json={"excluded": False}).status_code == 200    # a change through the site
+    assert count() == n + 1
+    monkeypatch.setattr(settings, "public_footage", "confirmed")  # the setting is part of what is kept
+    assert count() < n                                           # kept1 has no label
+    main.public_cache.clear()
+
+
+def test_a_snapshot_must_be_a_picture():
+    assert col.is_picture(JPEG)
+    for bad in (b"", b"\xff\xd8not really", b"<html><script>alert(1)</script>", b"GIF89a" + b"\0" * 50):
+        assert not col.is_picture(bad)
+    assert not col.is_picture(JPEG + b"\0" * col.MAX_SNAPSHOT_BYTES)
+    c = main.collector
+    c.latest_image.pop("camsnap", None)
+    c.on_image("camsnap", b"<html>")
+    assert "camsnap" not in c.latest_image
+    c.on_image("camsnap", JPEG)
+    assert c.latest_image["camsnap"][0] == JPEG
+    c.latest_image.pop("camsnap", None)
+
+
+def test_csv_cells_cannot_be_formulas():
+    from wbs import ebird, feederwatch
+    assert feederwatch.plain_cell("=HYPERLINK(\"http://x\")") == "'=HYPERLINK(\"http://x\")"
+    assert [feederwatch.plain_cell(v) for v in ("+1", "-1", "@x", "Blue Jay", -75.7, 3)] == ["'+1", "'-1", "'@x", "Blue Jay", "-75.7", "3"]
+    assert ebird.clean("=1+1, \"x\"") == "'=1+1 x" and ebird.clean(-75.7) == "-75.7"
+    out = feederwatch.to_csv({"days": ["2026-01-01"], "species": [
+        {"species": "=cmd", "max": 2, "days": {"2026-01-01": 2}, "visits": 1, "source": "label"}]})
+    assert "\n'=cmd,2,2,1,label" in out.replace("\r", "")
+
+
+def test_the_server_takes_no_forwarding_headers_on_trust(monkeypatch, tmp_path):
+    from wbs import start
+    seen = []
+    monkeypatch.setattr(start, "MEMINFO", tmp_path / "missing")
+    monkeypatch.setattr(start.os, "environ", {})
+    monkeypatch.setattr(start.os, "execvp", lambda f, args: seen.extend(args))
+    start.main()
+    assert "--no-proxy-headers" in seen and "--proxy-headers" not in seen and "--forwarded-allow-ips" not in seen

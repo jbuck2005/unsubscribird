@@ -16,6 +16,7 @@ from datetime import date, datetime
 from typing import Any
 
 from . import feederwatch
+from .feederwatch import plain_cell
 from .db import DB
 
 PROTOCOLS = {"stationary": "Stationary", "incidental": "Incidental"}
@@ -23,7 +24,7 @@ PROTOCOLS = {"stationary": "Stationary", "incidental": "Incidental"}
 
 def clean(value: Any) -> str:
     """eBird refuses quotation marks and line breaks, and the file has no quoting: commas go too."""
-    return " ".join(str(value).replace('"', "").replace(",", " ").split())
+    return " ".join(plain_cell(value).replace('"', "").replace(",", " ").split())
 
 
 def checklists(db: DB, settings, first: date, last: date) -> list[dict[str, Any]]:
