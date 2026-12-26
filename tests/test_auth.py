@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from fastapi.testclient import TestClient
 
 from wbs import auth, main
+from conftest import trace_of
 from wbs.config import settings
 
 
@@ -108,10 +109,11 @@ def test_public_day_lists_bird_clips_newest_first():
     main.db.set_label("kid2", "Unknown bird", [], None, "confirmed")     # a human looked: a mystery bird is fine
     mk("kid3", noon + timedelta(seconds=2), "Empty")
     d = TestClient(main.app).get(f"/api/public/day?day={noon.date().isoformat()}").json()
-    mine = [v for v in d["visits"] if v["trace_id"].startswith("kid")]
-    assert [v["trace_id"] for v in mine] == ["kid2", "kid1"]             # newest first, no Empty
+    mine = [v for v in d["visits"] if trace_of(v).startswith("kid")]
+    assert [trace_of(v) for v in mine] == ["kid2", "kid1"]             # newest first, no Empty
     assert mine[0]["species"] == "Mystery bird" and mine[1]["clip"].endswith("_blue-jay.mp4")
-    assert mine[1]["poster"] == "/img/visits/kid1/f_thumb.jpg" and mine[1]["dot"]
+    assert "trace_id" not in mine[1] and "kid1" not in str(mine[1])      # nothing of the camera's in a public answer
+    assert mine[1]["poster"].startswith("/api/public/picture/") and mine[1]["dot"]
     # Somewhere to read about each species; none for a mystery bird.
     assert d["about"]["Blue Jay"] == {"Wikipedia": "https://en.wikipedia.org/wiki/Cyanocitta_cristata",
                                       "All About Birds": "https://www.allaboutbirds.org/guide/Blue_Jay"}
@@ -132,9 +134,9 @@ def test_public_day_shows_visits_without_a_clip():
     main.db.set_label(trace, "Black-capped Chickadee", [], None, "confirmed")
     c = TestClient(main.app)
     d = c.get(f"/api/public/day?day={when.date().isoformat()}").json()
-    mine = [v for v in d["visits"] if v["trace_id"] == trace]
+    mine = [v for v in d["visits"] if trace_of(v) == trace]
     assert len(mine) == 1 and mine[0]["species"] == "Black-capped Chickadee"
-    assert mine[0]["clip"] is None and mine[0]["poster"] == f"/img/visits/{trace}/snap.jpg"
+    assert mine[0]["clip"] is None and c.get(mine[0]["poster"]).content == b"snapshot"
     assert d["counts"]["Black-capped Chickadee"] >= 1
     assert c.get(mine[0]["poster"]).status_code == 200          # its picture is public
     assert c.get(f"/clips/{trace}/x.mp4").status_code == 404     # there is no clip to play

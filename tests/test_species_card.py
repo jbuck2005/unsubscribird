@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from fastapi.testclient import TestClient
 
 from wbs import main
+from conftest import pid
 from wbs.config import settings
 
 
@@ -33,7 +34,7 @@ def test_species_card_stats_come_from_public_visits():
     assert (c["today"], c["all_time"], c["most_at_once"]) == (1, 3, 3)
     assert c["streak"] == 3 and c["scientific"] == "Coccothraustes vespertinus"
     assert c["first_seen"] == two_days_ago.timestamp()
-    assert c["portrait"] == f"/api/public/portrait/sc2?species={sp.replace(' ', '%20')}"   # the one you labelled
+    assert c["portrait"] == f"/api/public/portrait/{pid('sc2')}?species={sp.replace(' ', '%20')}"   # the one you labelled
     assert c["about"]["Wikipedia"].endswith("Coccothraustes_vespertinus") and c["rank"] >= 1
     assert len(c["facts"]) >= 2
     assert TestClient(main.app).get("/api/public/species-card?species=Empty").status_code == 404

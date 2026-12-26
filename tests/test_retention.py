@@ -88,3 +88,19 @@ def test_status_and_setting():
     assert c.put("/api/settings", json={"empty_clip_days": -1}).status_code == 400
     assert c.put("/api/settings", json={"empty_clip_days": 30}).status_code == 200 and settings.empty_clip_days == 30
     assert c.put("/api/settings", json={"empty_clip_days": None}).status_code == 200 and settings.empty_clip_days == 14
+
+
+def test_person_clips_go_like_empty_ones():
+    """Nobody needs to keep a clip of someone at the feeder: a visit labelled Person loses its clip on the Empty
+    schedule, its frames and label stay, and one with a person beside a bird keeps its clip."""
+    s = replace(settings, empty_clip_days=14)
+    visit("ret-person", 20, "Person")
+    visit("ret-person-new", 20, "Person", label_age_days=0.5)     # labelled today: a slip can still be undone
+    visit("ret-bird-and-person", 20, "Blue Jay")
+    with main.db.tx() as c:
+        c.execute("""UPDATE labels SET also='["Person"]', also_seen='["Person"]' WHERE trace_id='ret-bird-and-person'""")
+    due = {r["trace_id"] for r in retention.due(main.db, 14)}
+    assert "ret-person" in due and not due & {"ret-person-new", "ret-bird-and-person"}
+    retention.remove_empty_clips(s, main.db, per_day=10_000)
+    assert main.db.one("SELECT clip FROM visits WHERE trace_id='ret-person'")["clip"] is None
+    assert main.db.one("SELECT COUNT(*) n FROM frames WHERE trace_id='ret-person'")["n"] == 1

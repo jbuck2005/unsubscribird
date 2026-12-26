@@ -6,6 +6,7 @@ from datetime import datetime
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import JPEG, trace_of
 from wbs import backfill, collector, feeders, main, patterns
 from wbs.collector import Collector
 from wbs.config import Settings
@@ -102,7 +103,7 @@ def test_two_feeders_are_named_counted_and_filtered(db):
     day = c.get("/api/public/day").json()
     assert day["counts"] == {"Blue Jay": 2, "Northern Cardinal": 1}           # combined, as before
     assert day["feeders"] == [{"id": 1, "name": "Garden", "visits": 2}, {"id": 2, "name": "Pond", "visits": 1}]
-    assert {v["trace_id"]: v["feeder"] for v in day["visits"]} == {"traceA001": 1, "traceA002": 1, "traceB001": 2}
+    assert {trace_of(v): v["feeder"] for v in day["visits"]} == {"traceA001": 1, "traceA002": 1, "traceB001": 2}
 
     gallery = c.get("/api/gallery?feeder=2").json()
     assert [v["trace_id"] for v in gallery["visits"]] == ["traceB001"] and gallery["counts"] == {"Blue Jay": 1}
@@ -346,7 +347,7 @@ def test_only_the_chosen_feeder_is_collected(db, tmp_path):
     col = station(db, tmp_path, "  garden   FEEDER ")
     for serial in (A, B):
         col.on_today(serial, RECENT)        # no name yet: nothing is kept on a guess
-        col.on_image(serial, b"\xff\xd8jpeg")
+        col.on_image(serial, JPEG)
     assert stored(db) == set()
     col.on_last(B, last("traceB001", "Pond feeder"))
     assert stored(db) == set() and B not in col.latest_image and not (tmp_path / "images").exists()

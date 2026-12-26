@@ -75,10 +75,20 @@ def count(db: DB, first_day: date, days: int = 2) -> dict[str, Any]:
             "species": sorted(species.values(), key=lambda s: (-s["max"], s["species"]))}
 
 
+def plain_cell(value: Any) -> str:
+    """A CSV cell as text. A spreadsheet runs text that starts with = + - or @ as a formula, so a name like that
+    (a species someone typed) gets an apostrophe in front, which makes it text. Numbers are left alone."""
+    text = str(value)
+    if isinstance(value, str) and text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
 def to_csv(result: dict[str, Any]) -> str:
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["Species", "Most at once", *[f"Most at once {d}" for d in result["days"]], "Visits", "Count from"])
     for s in result["species"]:
-        w.writerow([s["species"], s["max"], *[s["days"].get(d, 0) for d in result["days"]], s["visits"], s["source"]])
+        w.writerow([plain_cell(x) for x in (s["species"], s["max"], *[s["days"].get(d, 0) for d in result["days"]],
+                                            s["visits"], s["source"])])
     return buf.getvalue()

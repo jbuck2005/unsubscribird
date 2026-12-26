@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from conftest import trace_of
 from test_detect_owlvit import FakeTensor, detector
 from test_mixed import Sink, mixed_visit
 from test_train import CENTRES, DIM, RNG, FakeEmbedder, add_visit, centre, unit
@@ -127,11 +128,11 @@ def test_second_species_in_frames_of_its_own(trainer):
     assert v["label"] is None                      # suggested, not saved
     listed = lambda q: [x["trace_id"] for x in c.get(f"/api/visits?limit=100&uncertain={q}").json()["visits"]]  # noqa: E731
     assert "ebtwo" in listed("true") and "ebtwo" not in listed("false")      # worth a look before confirming
-    tile = next(x for x in c.get("/api/public/day").json()["visits"] if x["trace_id"] == "ebtwo")
+    tile = next(x for x in c.get("/api/public/day").json()["visits"] if trace_of(x) == "ebtwo")
     assert tile["species"] == CHICKADEE and tile["also"] == [NUTHATCH]
     # A person's label wins, also when it says there was only one species.
     main.db.set_label("ebtwo", CHICKADEE, mine, None, "confirmed")
-    tile = next(x for x in c.get("/api/public/day").json()["visits"] if x["trace_id"] == "ebtwo")
+    tile = next(x for x in c.get("/api/public/day").json()["visits"] if trace_of(x) == "ebtwo")
     assert tile["also"] == [] and c.get("/api/visits/ebtwo").json()["seen"] is None
     assert rec.today_summary()["by_species"] == {CHICKADEE: 1}
     clear_visit("ebtwo")

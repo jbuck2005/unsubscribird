@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from wbs import main
+from conftest import pid
 from wbs.config import settings
 
 
@@ -32,7 +33,7 @@ def test_collection_book_lists_found_birds_and_the_ones_to_find():
     assert list(found) == ["Blue Jay", "White-breasted Nuthatch"]       # in the order first seen
     jay = found["Blue Jay"]
     assert jay["visits"] == 2 and jay["first"] == datetime(2024, 3, 2, 9).timestamp()
-    assert jay["portrait"] == "/api/public/portrait/col2?species=Blue%20Jay"   # the one you labelled
+    assert jay["portrait"] == f"/api/public/portrait/{pid('col2')}?species=Blue%20Jay"   # the one you labelled
     assert "Pine Grosbeak" in r["to_find"] and "Blue Jay" not in r["to_find"] and "Squirrel" not in r["to_find"]
     assert "Unknown bird" not in r["to_find"] and r["first_year"] <= 2023
     img = c.get(jay["portrait"])

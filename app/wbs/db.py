@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 import sqlite3
 import threading
 import time
@@ -11,7 +12,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from . import feeders
-from .species import BIRDS, NON_BIRD
+from .species import BIRDS, NON_BIRD, PRIVATE
 
 # The other species in a visit, as a JSON list or NULL (visits v LEFT JOIN labels l): a person's once it is labelled,
 # until then the ones the station recognised.
@@ -103,6 +104,11 @@ CREATE TABLE IF NOT EXISTS species (
 """
 
 
+def new_pid() -> str:
+    """A visit's public name: 16 random letters and digits, nothing of the camera's in it."""
+    return secrets.token_hex(8)
+
+
 class DB:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -182,6 +188,18 @@ class DB:
                 c.executemany("INSERT INTO species(name, scientific, kind, note) VALUES (?,?,?,?)",
                               [(n, s, "other", note) for n, s, note in NON_BIRD] +
                               [(n, s, "bird", "") for n, s in BIRDS])
+            # 0.32: the label for a person at the feeder, also in a species list made before there was one. If someone
+            # added their own "person" (any capitals), that one stays and is treated the same (main.NOT_PRIVATE).
+            if not c.execute("SELECT 1 FROM species WHERE LOWER(name)=LOWER(?)", (PRIVATE,)).fetchone():
+                c.execute("INSERT INTO species(name, scientific, kind, note) VALUES (?,?,?,?)",
+                          (PRIVATE, "", "other", next(note for n, _, note in NON_BIRD if n == PRIVATE)))
+            # 0.32: the name pages without a login know a visit by (random). The trace id is the camera cloud's own
+            # and stays on pages that need the login.
+            if "pid" not in vcols:
+                c.execute("ALTER TABLE visits ADD COLUMN pid TEXT")
+            for r in c.execute("SELECT trace_id FROM visits WHERE pid IS NULL").fetchall():
+                c.execute("UPDATE visits SET pid=? WHERE trace_id=?", (new_pid(), r[0]))
+            c.execute("CREATE UNIQUE INDEX IF NOT EXISTS visits_pid ON visits(pid)")
 
     def conn(self) -> sqlite3.Connection:
         c = getattr(self._local, "conn", None)
@@ -216,10 +234,10 @@ class DB:
             new = c.execute("SELECT 1 FROM visits WHERE trace_id=?", (rec["trace_id"],)).fetchone() is None
             if new:
                 c.execute("""INSERT INTO visits(trace_id, serial, camera, ts, time, vicohome_bird, vicohome_conf,
-                             period, clip_url, created) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                             period, clip_url, created, pid) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                           (rec["trace_id"], rec.get("serial"), rec.get("camera_name"), rec["timestamp"],
                            rec.get("time"), rec.get("bird"), rec.get("confidence"), rec.get("period"),
-                           rec.get("clip_url"), time.time()))
+                           rec.get("clip_url"), time.time(), new_pid()))
             else:
                 c.execute("""UPDATE visits SET clip_url=COALESCE(?, clip_url),
                              vicohome_bird=COALESCE(?, vicohome_bird), vicohome_conf=COALESCE(?, vicohome_conf)
