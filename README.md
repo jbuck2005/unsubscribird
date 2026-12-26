@@ -248,7 +248,7 @@ at the same host name is counted as another site). Clips, frames and `/api/publi
 default: as soon as the station names a bird from the species list, before anyone has looked, so a clip of a
 person the model took for a bird would show too), *confirmed* (only visits you have labelled) or *login* (nothing:
 the kids' page asks for the password as well, and so do Home Assistant's links to the pictures).
-**A person at the feeder:** label the visit **Person** (in the species list of every station). Such a visit is never
+**A person at the feeder:** press **Human (h)** on Review, which labels the visit **Person** (in the species list of every station). Such a visit is never
 shown without a login in any of the three settings, is never sent to a portal (one already there is taken away at
 the next pass), and loses its clip like an Empty one (`UNSUB_EMPTY_CLIP_DAYS`). Home Assistant gets no picture of
 a visit the station itself named Person; a picture it was sent before you changed the label stays as its last bird
