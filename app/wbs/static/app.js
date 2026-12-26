@@ -842,6 +842,7 @@ async function statusPage() {
     ["LM Studio", s.prelabel.lmstudio, true], ["Seconds per frame", s.prelabel.seconds_per_frame ?? "–"],
     ["Empty visits filed", s.triage.on ? `${s.triage.filed} (${s.triage.per_day} a day back to review)` : "off", true],
     ["Empty clips deleted", s.retention.empty_clip_days ? `${s.retention.clips_removed} (after ${s.retention.empty_clip_days} days)` : "off", true],
+    ...(s.portal ? [["Portal", `${s.portal.state}, ${s.portal.sent} sent` + (s.portal.waiting ? `, ${s.portal.waiting} waiting` : ""), true]] : []),
     ["NAS free", s.disk ? `${s.disk.free_gb} GB` : "–"],
   ].map(([k, val, small]) => `<div class="card"><div class="k">${k}</div><div class="v ${small ? "small" : ""}">${esc(val)}</div></div>`).join("");
   $("#raw").textContent = JSON.stringify(s, null, 2);

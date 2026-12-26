@@ -35,6 +35,12 @@ configuration:
   feeders:
     name: Only these feeders
     description: Empty = every feeder. Otherwise the names from the Vicohome app (or serial numbers), with commas between them.
+  portal_url:
+    name: Portal address
+    description: Only for a viewing portal on a rented server (portal/ in the repository). Empty = nothing is sent.
+  portal_key:
+    name: Portal key
+    description: The key the portal made for this station.
   embed_threads:
     name: CPU threads
     description: Threads for bird recognition. Fewer leaves more for Home Assistant; 1 on a Raspberry Pi if it still feels slow.

@@ -1,0 +1,14 @@
+# Added to compose.yaml when the web server in front runs in Docker itself (Traefik, Nginx Proxy Manager, ...): it
+# can't reach this computer's 127.0.0.1, so the portal joins its network. There it is http://birdportal:8080.
+#   COMPOSE_FILE=compose.yaml:compose.shared-network.yaml   in .env
+services:
+  web:
+    ports: !reset []
+    networks:
+      inside:
+      proxy:
+        aliases: [birdportal]
+networks:
+  proxy:
+    external: true
+    name: ${PORTAL_NETWORK:?the name of the web server's Docker network (docker network ls)}

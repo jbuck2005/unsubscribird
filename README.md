@@ -112,6 +112,12 @@ Home Assistant login, finds the Mosquitto broker by itself and keeps clips in `/
 Documentation tab has the rest. It's quicker on an x86 mini PC than on a Raspberry Pi; on a 4 GB board such as the
 Home Assistant Green, use Docker on another computer instead.
 
+## A private page for somebody else
+
+A station can stay at home and send its visits to a small site of its own on a rented server, for viewers who each
+have a login: [portal/README.md](portal/README.md). Only named birds go there, clips go without sound, and nothing
+on the internet reaches into the home. It's off unless you set it up.
+
 ## Two stations
 
 One station handles several feeders. Run a second one when a feeder needs its own site, password, species list and

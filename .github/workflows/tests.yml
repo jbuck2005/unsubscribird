@@ -24,7 +24,7 @@ jobs:
           python-version: "3.12"
       - run: pip install ruff
       # Errors only (syntax, undefined names, unused imports/variables), not style.
-      - run: ruff check --select E9,F --output-format github app tests deploy
+      - run: ruff check --select E9,F --output-format github app portal tests deploy
 
   pytest:
     runs-on: ubuntu-latest

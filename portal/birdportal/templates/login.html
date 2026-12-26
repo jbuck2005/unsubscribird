@@ -1,0 +1,14 @@
+{% extends "_base.html" %}{% import "_brand.html" as brand %}
+{% block body %}
+<main class="door">
+  <img src="/shared/brand/mark-192.png" alt="">
+  <h1>{{ brand.wordmark(site) }}</h1>
+  <form method="post" action="/login">
+    <label>Name <input name="name" value="{{ name or '' }}" autocomplete="username" maxlength="80" required></label>
+    <label>Password <input type="password" name="password" autocomplete="current-password" maxlength="200" required></label>
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    <button>Sign in</button>
+  </form>
+  <p class="hint">Forgot your password? Ask whoever runs this site for a new link.</p>
+</main>
+{% endblock %}

@@ -1,0 +1,24 @@
+/* On top of the station's kids.css: the sign-in pages and what the portal adds. */
+.door { max-width: 400px; margin: 8vh auto; padding: 0 20px; text-align: center; }
+.door img { width: 96px; height: 96px; }
+.door h1 { font: 800 30px "Montserrat", "Inter", sans-serif; margin: 8px 0 20px; }
+.door form { display: grid; gap: 14px; text-align: left; }
+.door label { display: grid; gap: 6px; font-weight: 600; }
+.door input { font: inherit; font-size: 18px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--muted);
+  background: var(--panel); color: var(--text); }
+.door button { font: inherit; font-weight: 700; padding: 13px; border: 0; border-radius: 999px; background: var(--cta);
+  color: var(--on-cta); cursor: pointer; }
+.hint { color: var(--muted); font-size: 15px; margin: 0; }
+.door > .hint { margin-top: 20px; }
+.error { color: var(--text); border-left: 4px solid var(--cta); padding: 6px 12px; margin: 0; }
+.error[hidden] { display: none; }
+#problem { margin: 12px 24px; }
+.quiet { font: inherit; font-size: 15px; border: 0; background: none; color: var(--muted); cursor: pointer; padding: 10px; white-space: nowrap; }
+.quiet:hover { color: var(--text); text-decoration: underline; }
+.tile { border: 0; padding: 0; font: inherit; color: inherit; text-align: left; display: block; width: 100%; }
+.tile .label span { font-weight: 500; color: var(--muted); }
+.tile .none { display: grid; place-items: center; aspect-ratio: 16/9; font-size: 48px; background: var(--accent-soft); }
+:is(button, a, input):focus-visible { outline: 3px solid var(--hover); outline-offset: 2px; }
+#v-ask { flex-basis: 100%; text-align: center; }
+#v-note[hidden] { display: none; }
+@media (max-width: 640px) { .viewer figure { max-width: 100%; } .kids-bar { justify-content: center; } }

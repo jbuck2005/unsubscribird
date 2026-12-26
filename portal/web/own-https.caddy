@@ -1,0 +1,10 @@
+# Nothing else uses the web ports: Caddy gets and renews the certificate for PORTAL_ADDRESS by itself. Visitors
+# connect directly, so nobody's X-Forwarded-For is believed.
+{
+	admin off
+	order coraza_waf first
+}
+import site.caddy
+{$PORTAL_ADDRESS} {
+	import site
+}

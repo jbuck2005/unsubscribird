@@ -1,0 +1,48 @@
+name: Portal
+
+on:
+  push:
+    branches: [main, edge]
+    paths: [portal/**, app/wbs/static/**, .github/workflows/portal.yml]
+  pull_request:
+    paths: [portal/**, app/wbs/static/**, .github/workflows/portal.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  firewall:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: portal
+    env:
+      PORTAL_ADDRESS: birds.example.org
+      PORTAL_WAF: "On"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: docker compose up -d --build --wait
+      # Through the real firewall: pages open, private ones ask for a sign-in, the station's key works, attacks stop.
+      - name: The firewall lets the right things through
+        run: |
+          key=$(docker compose exec -T portal python -m birdportal key | sed -n 's/^UNSUB_PORTAL_KEY=//p')
+          expect() {
+            got=$(curl -s -o /dev/null -w '%{http_code}' --retry 5 --retry-all-errors -H "Host: ${host:-birds.example.org}" "${@:2}")
+            echo "$got (expected $1) ${*: -1}"; [ "$got" = "$1" ]
+          }
+          at=http://127.0.0.1:8096
+          expect 200 "$at/login"
+          expect 401 "$at/api/day"
+          expect 401 "$at/api/station/hello"
+          expect 200 -H "Authorization: Bearer $key" "$at/api/station/hello"
+          expect 403 "$at/login?x=1%27%20OR%201=1--%20UNION%20SELECT%20password"
+          expect 403 "$at/login?x=%3Cscript%3Ealert(1)%3C/script%3E"
+          host=other.example expect 421 "$at/login"
+      - if: failure()
+        run: docker compose logs --tail 100

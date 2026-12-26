@@ -44,6 +44,8 @@ schema:
   bridge_topic: str
   ha_id: match(^[a-z0-9_]+$)
   feeders: str?
+  portal_url: url?
+  portal_key: password?
   embed_threads: int(1,16)
   detect: bool
   mqtt_host: str?
