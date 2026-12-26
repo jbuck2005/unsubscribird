@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     hash TEXT PRIMARY KEY, viewer INTEGER NOT NULL REFERENCES viewers(id) ON DELETE CASCADE, expires REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS feedback (
     id INTEGER PRIMARY KEY, visit TEXT NOT NULL, kind TEXT NOT NULL, note TEXT NOT NULL, created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS book (id INTEGER PRIMARY KEY CHECK (id = 1), digest TEXT NOT NULL, pages TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS steps (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, ref TEXT NOT NULL, expires REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS tries (id INTEGER PRIMARY KEY, who TEXT NOT NULL, at REAL NOT NULL);     -- for the limits
 CREATE INDEX IF NOT EXISTS tries_who ON tries(who);
@@ -104,6 +105,8 @@ class Store:
     def __init__(self, folder: Path, keep_days: int = 365, max_bytes: int = 20 * 10**9) -> None:
         self.media = folder / "media"
         self.media.mkdir(parents=True, exist_ok=True)
+        self.pictures = folder / "book"
+        self.pictures.mkdir(exist_ok=True)
         self.path = folder / "portal.sqlite3"
         self.keep_days, self.max_bytes = keep_days, max_bytes
         self._local = threading.local()
@@ -436,16 +439,69 @@ class Store:
             c.execute("INSERT OR IGNORE INTO gone SELECT id FROM visits")
             c.execute("DELETE FROM visits")
             c.execute("DELETE FROM feedback")
-        for f in self.media.iterdir():
+            c.execute("DELETE FROM book")
+            c.execute("INSERT OR REPLACE INTO meta VALUES ('book_from', ?)", (str(time.time()),))    # it starts empty too
+        self.wipe()
+
+    def wipe(self) -> None:
+        for f in (*self.media.iterdir(), *self.pictures.iterdir()):
             f.unlink(missing_ok=True)
+
+    # ---- the collection book ----------------------------------------------------------------------------
+    # The station makes it, since it knows every visit and the birds still to find. Each bird has one picture, which
+    # stays when its visit is past the age limit, but goes at once when somebody removes that visit.
+    def book(self) -> tuple[str | None, list[dict[str, Any]]]:
+        """The station's digest of the book, and its pages."""
+        r = self.one("SELECT digest, pages FROM book")
+        return (r["digest"], json.loads(r["pages"])) if r else (None, [])
+
+    def picture(self, name: str) -> Path:
+        if not VISIT_ID.fullmatch(name):
+            raise ValueError("bad picture name")
+        return self.pictures / f"{name}.jpg"
+
+    def book_pictures(self) -> set[str]:
+        return {b["picture"] for p in self.book()[1] for b in p["found"] if b["picture"]}
+
+    def missing_pictures(self) -> list[str]:
+        return sorted(n for n in self.book_pictures() if not self.picture(n).exists())
+
+    def _without(self, pages: list[dict[str, Any]], visits: set[str]) -> str:
+        for b in (b for p in pages for b in p["found"]):
+            if b["visit"] in visits:
+                b["picture"] = None
+        return json.dumps(pages)
+
+    def put_book(self, digest: str, pages: list[dict[str, Any]]) -> None:
+        with self.tx() as c:
+            c.execute("BEGIN IMMEDIATE")
+            # Removed here, and the station hasn't heard yet.
+            removed = {r["visit"] for r in c.execute("SELECT visit FROM feedback WHERE kind='remove'")}
+            c.execute("INSERT OR REPLACE INTO book VALUES (1,?,?)", (digest, self._without(pages, removed)))
+        self.drop_pictures()
+
+    def unbook(self, visit: str) -> None:
+        """Take the picture of a removed visit out of the book. The station then sends the book without that visit."""
+        with self.tx() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if r := c.execute("SELECT pages FROM book").fetchone():
+                c.execute("UPDATE book SET pages=?", (self._without(json.loads(r["pages"]), {visit}),))
+        self.drop_pictures()
+
+    def drop_pictures(self) -> None:
+        """Delete the picture files the book no longer shows."""
+        shown = self.book_pictures()
+        for f in self.pictures.iterdir():
+            if f.name.split(".")[0] not in shown:
+                f.unlink(missing_ok=True)
 
     # ---- backup -----------------------------------------------------------------------------------------
     def backup(self) -> bytes:
-        """The logins, the station's key and what was removed here, as a small database. No visits, pictures or
-        clips: the station has those. No sign-ins and open invites either, so an old copy brings none back."""
+        """The logins, the station's key and what was removed here, as a small database. No visits, pictures,
+        clips or collection book: the station has those. No sign-ins and open invites either, so an old copy brings none back."""
         with closing(sqlite3.connect(":memory:")) as copy:
             self.conn().backup(copy)
-            for table in ("visits", "feedback", "sessions", "steps", "invites", "tries"):
+            for table in ("visits", "book", "feedback", "sessions", "steps", "invites", "tries"):
                 copy.execute(f"DELETE FROM {table}")
             copy.execute("DELETE FROM meta WHERE key='portal_id'")   # restored, it is a new portal to the station
             copy.commit()
@@ -469,6 +525,5 @@ class Store:
                 raise ValueError("That isn't a backup of a portal") from None
             copy.backup(self.conn())
         self.prepare()
-        for f in self.media.iterdir():
-            f.unlink(missing_ok=True)
+        self.wipe()
         return n

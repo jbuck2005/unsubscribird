@@ -9,6 +9,8 @@ The first version. It needs a station newer than 0.31.0.
 
 * **A page per day** with each visit's picture and clip, and a list of all birds so far. Every page, picture and clip
   needs a login.
+* **The collection book** (📖), as on the station: a sticker for every bird found this year and before, and blanks for the
+  ones still to find.
 * **Only outgoing connections from home.** The station sends named visits over HTTPS, clips without sound unless
   `UNSUB_PORTAL_SOUND=true`, and collects what viewers reported.
 * **Wrong bird?** marks a visit on the station's Review page. **Remove** deletes it from the portal for everybody.

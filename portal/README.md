@@ -1,13 +1,16 @@
 # The bird portal
 
 A small private site that shows one station's birds to the people you invite: a phone-friendly page per day with the
-pictures and clips, and a list of all birds so far. It runs on a rented server; the station, the bridge and the
+pictures and clips, a list of all birds so far, and the station's collection book. It runs on a rented server; the station, the bridge and the
 cameras stay at home.
 
 * **Only outgoing connections from home.** The station sends finished visits over HTTPS and collects what viewers
   reported. Nothing connects to the home, so no ports are opened there.
 * **What is sent:** named bird visits, as the station's own public page would show them: species, time, one picture
   (made smaller, without its metadata) and the clip. If the station has several feeders, their names too.
+* **The collection book** goes too: every bird found this year and in earlier years, with its first day, its number of
+  visits and one small picture of it, and the names of the birds still to find. This includes birds from before the
+  portal was set up.
 * **What isn't:** camera serials, Vicohome accounts, Home Assistant or MQTT details, visits marked Empty, and the
   clip's **sound**, since people talk near feeders. `UNSUB_PORTAL_SOUND=true` on the station sends it.
 * **Every page, picture and clip needs a login.** Search engines are told to stay away.
@@ -263,6 +266,10 @@ curl -s -o /dev/null -w '%{http_code}\n' 'https://birds.example.org/login?x=%3Cs
 
 ## What viewers can do
 
+* **📖 opens the collection book**, the same one as on the station: a sticker for every bird found this year, blanks for
+  the ones still to find, and the years before. A sticker opens the bird's first visit on the portal, if it is there. A
+  picture is chosen on the station (🖼 in its own book), and the portal follows within a minute or so. The 📖 appears
+  once the station has sent the book, which takes a station newer than 0.31.0.
 * **Two-step login**, under **Account**, with any authenticator app (TOTP). Signing in on a new device then takes a code
   from the app after the password. Eight recovery codes help when the phone is lost. Only an admin has to use it.
   Viewers can change their password there too.
@@ -285,11 +292,13 @@ In the `birdportal` folder on the server (`...` stands for `docker compose exec 
 | Sign out a lost phone | `... signout "Robin"` |
 | Remove a login | `... remove "Robin"` |
 | Replace the station's key | `... key`; the old one stops working |
-| Delete all visits, pictures and clips | `... erase --yes` |
+| Delete all visits, pictures and clips, and start the collection book again | `... erase --yes` |
 | Stop it and keep everything | `docker compose down` |
 | Remove everything, logins too | `docker compose down --volumes`, which can't be undone |
 
 Visits are deleted after `PORTAL_KEEP_DAYS` (365), and the oldest first past `PORTAL_MAX_GB` (20).
+The collection book keeps its one picture per bird and year longer than that. Removing the visit takes its picture out
+of the book at once, and the visit no longer counts there.
 
 ### Updating
 

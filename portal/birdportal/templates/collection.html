@@ -1,0 +1,21 @@
+{% extends "_base.html" %}{% import "_brand.html" as brand %}
+{% block body %}
+<header class="kids-head">
+  <div class="title">
+    <img class="mark" src="/shared/brand/mark-192.png" alt="">
+    <div><h1>{{ brand.wordmark(site) }}</h1><p id="subtitle">Our bird collection</p></div>
+  </div>
+</header>
+<nav class="kids-bar">
+  <a class="back" href="/">◀ Birds by day</a>
+  <div class="day" hidden>
+    <button id="before" aria-label="Previous year">◀</button>
+    <span id="year"></span>
+    <button id="after" aria-label="Next year">▶</button>
+  </div>
+</nav>
+<div id="feeders" class="chips" role="group" aria-label="Feeder"></div>
+<main id="book" class="book"></main>
+<p id="problem" class="error" role="alert" hidden></p>
+<script src="/static/collection.js"></script>
+{% endblock %}

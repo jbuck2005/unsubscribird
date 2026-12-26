@@ -43,6 +43,14 @@ jobs:
           expect 401 "$at/api/day"
           expect 401 "$at/api/station/hello"
           expect 200 -H "Authorization: Bearer $key" "$at/api/station/hello"
+          # The collection book and a picture in it
+          pic=$(printf 'a%.0s' {1..32}); printf '\xff\xd8\xff\xe0 a picture' > /tmp/pic.jpg
+          printf '{"digest":"%s","pages":[{"year":2026,"found":[{"species":"Steller'"'"'s Jay","first":"2026-01-31","visits":2,"picture":"%s"}],"to_find":["Blue Jay"]}]}' "$pic$pic" "$pic" > /tmp/book.json
+          expect 200 -X PUT -H "Authorization: Bearer $key" -H "Content-Type: application/json" --data-binary @/tmp/book.json "$at/api/station/book"
+          expect 200 -X PUT -H "Authorization: Bearer $key" -H "Content-Type: image/jpeg" --data-binary @/tmp/pic.jpg "$at/api/station/book/$pic"
+          expect 303 "$at/collection"
+          expect 401 "$at/api/book"
+          expect 401 "$at/media/book/$pic.jpg"
           expect 403 "$at/login?x=1%27%20OR%201=1--%20UNION%20SELECT%20password"
           expect 403 "$at/login?x=%3Cscript%3Ealert(1)%3C/script%3E"
           host=other.example expect 421 "$at/login"

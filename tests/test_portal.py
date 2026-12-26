@@ -76,7 +76,8 @@ def test_nothing_shows_without_a_sign_in(store):
     add(station(store))
     c = browser(headers=ORIGIN)
     assert c.get("/").headers["location"] == "/login"
-    for path in ("/api/day", "/api/birds", f"/media/{PID}.jpg", "/api/nothing", "/docs", "/openapi.json"):
+    assert c.get("/collection").headers["location"] == "/login"
+    for path in ("/api/day", "/api/birds", "/api/book", f"/media/{PID}.jpg", f"/media/book/{PID}.jpg", "/api/nothing", "/docs", "/openapi.json"):
         r = c.get(path)
         assert r.status_code == 401 and "Blue Jay" not in r.text, path
     for path in (f"/api/visits/{PID}/wrong", f"/api/visits/{PID}/remove"):
@@ -90,7 +91,7 @@ def test_every_route_is_closed_unless_listed(store):
     c = browser(headers=ORIGIN)
     for route in site.app.routes:
         path = route.path.replace("{visit}", PID).replace("{kind}", "jpg")
-        if path in site.OPEN or path in ("/static", "/shared", "/"):
+        if path in site.OPEN | site.PAGES or path in ("/static", "/shared"):
             continue
         for method in getattr(route, "methods", {"GET"}):
             assert c.request(method, path).status_code == 401, (method, path)
@@ -466,6 +467,75 @@ def test_days_birds_and_files(store):
         [("Blue Jay", 2, "2026-09-21", "2026-09-23"), ("House Finch", 1, "2026-09-21", "2026-09-21")]
 
 
+def in_book(species="Blue Jay", picture="a" * 32, visit=None, **more):
+    return {"species": species, "first": "2026-02-01", "visits": 3, "picture": picture, "visit": visit} | more
+
+
+def send(s, *found, digest="1" * 64):
+    r = s.put("/api/station/book", json={"digest": digest, "pages": [
+        {"year": 2026, "feeder": None, "found": found, "to_find": ["Pine Grosbeak"]}]})
+    assert r.status_code == 200
+    return r.json()["missing"]
+
+
+def test_the_collection_book(store):
+    s, v = station(store), viewer(store)
+    assert v.get("/api/book").json() == {"pages": []} and "/collection" not in v.get("/").text
+    add(s, also=["House Finch"])
+    assert send(s, in_book(), in_book("House Finch", None), in_book("Song Sparrow", "b" * 32)) == ["a" * 32, "b" * 32]
+    assert s.put(f"/api/station/book/{'a' * 32}", content=JPEG).status_code == 200
+    assert s.get("/api/station/hello").json()["book"] == {"digest": "1" * 64, "missing": ["b" * 32]}
+    assert v.get("/collection").status_code == 200 and 'href="/collection"' in v.get("/").text
+    page = v.get("/api/book").json()["pages"][0]
+    assert page["to_find"] == ["Pine Grosbeak"]
+    jay, finch, sparrow = page["found"]
+    assert (jay["first"], jay["visits"], jay["day"]) == ("2026-02-01", 3, "2026-09-21")      # from before the portal
+    assert finch["picture"] is None and finch["day"] == "2026-09-21" and sparrow["day"] is None
+    r = v.get(jay["picture"])
+    assert r.content == JPEG and "private" in r.headers["cache-control"]
+    assert send(s, in_book("Song Sparrow", "b" * 32), digest="2" * 64) == ["b" * 32]
+    assert v.get(jay["picture"]).status_code == 404 and not list(store.pictures.iterdir())    # no longer in the book
+
+
+def test_book_uploads_are_checked(store):
+    s = station(store)
+    send(s, in_book())
+    at = "/api/station/book/"
+    assert s.put(at + "b" * 32, content=JPEG).status_code == 404                             # not in the book
+    assert s.put(at + "a" * 32, content=b"<html>" * 9).status_code == 415
+    assert s.put(at + "..%2f..%2fx", content=JPEG).status_code in (404, 405)
+    for bad in ({"picture": "../x"}, {"species": "<b>"}, {"first": "x"}, {"visits": 0}, {"visit": "x"}):
+        page = {"year": 2026, "found": [in_book(**bad)], "to_find": []}
+        assert s.put("/api/station/book", json={"digest": "1" * 64, "pages": [page]}).status_code == 422, bad
+    assert not list(store.pictures.iterdir()) and viewer(store).put(at + "a" * 32, content=JPEG).status_code == 401
+
+
+def test_a_removed_visit_leaves_the_book_at_once(store):
+    s, v = station(store), viewer(store)
+    add(s)
+    send(s, in_book(visit=PID))
+    s.put(f"/api/station/book/{'a' * 32}", content=JPEG)
+    assert v.post(f"/api/visits/{PID}/remove", json={}).status_code == 200
+    assert v.get("/api/book").json()["pages"][0]["found"][0]["picture"] is None and not list(store.pictures.iterdir())
+    assert send(s, in_book(visit=PID)) == []                            # sent before the station heard of it
+    assert s.put(f"/api/station/book/{'a' * 32}", content=JPEG).status_code == 404
+
+
+def test_erase_and_backup_leave_the_book_out(store):
+    s = station(store)
+    send(s, in_book())
+    s.put(f"/api/station/book/{'a' * 32}", content=JPEG)
+    saved = store.backup()
+    assert b"Pine Grosbeak" not in saved
+    store.erase()
+    hello = s.get("/api/station/hello").json()
+    assert hello["book"] == {"digest": None, "missing": []} and hello["book_from"] > time.time() - 60
+    assert store.book() == (None, []) and not list(store.pictures.iterdir())
+    send(s, in_book())
+    store.restore(saved)
+    assert store.book() == (None, [])
+
+
 def test_old_visits_go_first_by_age_then_by_size(store):
     s, now = station(store), time.time()
     for i, age in enumerate((400, 3, 2, 1)):
@@ -581,6 +651,7 @@ def home(store, tmp_path, monkeypatch):
     s = Settings(data_dir=tmp_path, image_dir=tmp_path / "img", portal_url=URL, portal_key=store.new_station_key())
     for part in (main, main.recognizer):
         monkeypatch.setattr(part, "db", db)
+    monkeypatch.setattr(main.recognizer, "s", s)
     (tmp_path / "img").mkdir()
     now = time.time()
     for i, species in enumerate(("Blue Jay", "House Finch", "Empty")):
@@ -592,7 +663,7 @@ def home(store, tmp_path, monkeypatch):
         exif[0x010E] = "secret place"
         Image.new("RGB", (1920, 1080), "green").save(s.image_dir / f"{t}.jpg", exif=exif)
         db.add_frame(t, "clip", f"{t}.jpg", f"{t}.jpg", 1.0, 0.9, 1920, 1080)
-    p = Portal(s, db, main.recognizer.best_frame, main.public_where)
+    p = Portal(s, db, main.recognizer.best_frame, main.public_where, main.collection_pages, main.recognizer.portrait)
     p.http = Wire(browser())
     return p
 
@@ -631,6 +702,92 @@ def test_only_confirmed_visits_when_the_station_shows_only_those(home, store, mo
     monkeypatch.setattr(main.settings, "public_footage", "confirmed")
     home.run_once()
     assert shown(store) == set()
+
+
+def older(home, trace, species, days, **more):
+    """A visit from before the ones a new portal is sent."""
+    ts = time.time() - days * 86400
+    home.db.upsert_visit({"trace_id": trace, "serial": "SERIALAAA111", "timestamp": ts, "time": "t"} | more)
+    home.db.set_visit(trace, status="prelabelled", rec_species=species, rec_source="model", rec_conf=0.8, rec_at=ts)
+    Image.new("RGB", (640, 360), "red").save(home.s.image_dir / f"{trace}.jpg", comment="secret place")
+    home.db.add_frame(trace, "clip", f"{trace}.jpg", f"{trace}.jpg", 1.0, 0.9, 640, 360)
+
+
+def birds_in(store):
+    """Every bird in the portal's book: visits, over all years, and whether its picture is there."""
+    out = {}
+    for p in store.book()[1]:
+        for b in p["found"] if p["feeder"] is None else []:
+            n, seen = out.get(b["species"], (0, True))
+            out[b["species"]] = n + b["visits"], seen and bool(b["picture"]) and store.picture(b["picture"]).exists()
+    return out
+
+
+def test_the_station_sends_its_collection_book(home, store):
+    older(home, "traceA003", "Blue Jay", 400)
+    older(home, "traceA004", "Song Sparrow", 100)
+    older(home, "traceA005", "Uncertain", 100)
+    home.run_once()
+    assert shown(store) == {"Blue Jay", "House Finch"}                  # the visits themselves are too old to send
+    assert birds_in(store) == {"Blue Jay": (2, True), "House Finch": (1, True), "Song Sparrow": (1, True)}
+    pages = store.book()[1]
+    assert [p["year"] for p in pages] == list(range(pages[0]["year"], time.localtime().tm_year + 1)) and len(pages) > 1
+    assert "Pine Grosbeak" in pages[-1]["to_find"] and "Empty" not in pages[-1]["to_find"]
+    sent = b"".join(f.read_bytes() for f in store.path.parent.rglob("*") if f.is_file())
+    for private in (b"traceA00", b"SERIAL", b"Garden", b"secret place"):
+        assert private not in sent
+    home.http.log.clear()
+    home.run_once()
+    assert [m for m, _ in home.http.log] == ["GET", "GET"]
+    home.db.set_visit("traceA004", excluded=1)
+    home.run_once()
+    assert set(birds_in(store)) == {"Blue Jay", "House Finch"}
+
+
+def test_the_book_follows_a_chosen_picture_and_a_removed_visit(home, store):
+    older(home, "traceA003", "Blue Jay", 0.01)
+    home.run_once()
+    picture = lambda: next(b["picture"] for b in store.book()[1][-1]["found"] if b["species"] == "Blue Jay")
+    before = picture()
+    frame = home.db.one("SELECT id FROM frames WHERE trace_id='traceA003'")["id"]
+    with home.db.tx() as c:
+        c.execute("UPDATE species SET portrait_frame=? WHERE name='Blue Jay'", (frame,))
+    home.run_once()
+    assert picture() != before and len(list(store.pictures.iterdir())) == 2
+    gone = home.db.one("SELECT id FROM portal_visits WHERE trace_id='traceA003'")["id"]
+    assert viewer(store).post(f"/api/visits/{gone}/remove", json={}).status_code == 200
+    assert picture() is None
+    home.run_once()
+    assert picture() == before and birds_in(store)["Blue Jay"] == (1, True)
+
+
+def test_the_book_has_a_page_per_feeder(home, store):
+    older(home, "traceA003", "Song Sparrow", 0.01, serial="SERIALBBB222", camera_name="Porch")
+    home.run_once()
+    found = {p["feeder"]: {b["species"] for b in p["found"]} for p in store.book()[1] if p["year"] == time.localtime().tm_year}
+    assert found == {None: {"Blue Jay", "House Finch", "Song Sparrow"}, "Garden": {"Blue Jay", "House Finch"},
+                     "Porch": {"Song Sparrow"}}
+
+
+def test_after_erase_the_book_starts_empty_too(home, store):
+    home.run_once()
+    store.erase()
+    home.run_once()
+    assert birds_in(store) == {}
+
+
+def test_an_older_portal_without_a_book_still_gets_visits(home, store, monkeypatch):
+    real = home.http.request
+
+    def older_portal(method, url, **kw):
+        assert "/book" not in url
+        r = real(method, url, **kw)
+        if url.endswith("/hello"):
+            r._content = b'{"portal": "x", "max_clip": 1000}'
+        return r
+    monkeypatch.setattr(home.http, "request", older_portal)
+    home.run_once()
+    assert shown(store) == {"Blue Jay", "House Finch"} and store.book() == (None, [])
 
 
 def test_what_viewers_say_comes_back(home, store):

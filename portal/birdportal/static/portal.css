@@ -33,6 +33,8 @@ ul.codes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .error { color: var(--text); border-left: 4px solid var(--cta); padding: 6px 12px; margin: 0; }
 .error[hidden] { display: none; }
 #problem { margin: 12px 24px; }
+.day[hidden] { display: none; }
+#book div.sticker .q { font-weight: 400; }
 .quiet { font: inherit; font-size: 15px; border: 0; background: none; color: var(--muted); cursor: pointer; padding: 10px; white-space: nowrap; }
 a.quiet { text-decoration: none; }
 .me { display: flex; align-items: center; }
