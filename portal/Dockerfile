@@ -8,6 +8,9 @@ COPY portal/birdportal/ birdportal/
 COPY app/wbs/static/kids.css birdportal/shared/
 COPY app/wbs/static/fonts/ birdportal/shared/fonts/
 COPY app/wbs/static/brand/ birdportal/shared/brand/
+# Set for :edge images only; the version it completes is in birdportal/__init__.py
+ARG PORTAL_BUILD=
+ENV PORTAL_BUILD=$PORTAL_BUILD
 USER portal
 VOLUME /data
 EXPOSE 8000

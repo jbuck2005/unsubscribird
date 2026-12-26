@@ -6,6 +6,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import pytest
+
 ROOT = Path(__file__).parent.parent
 spec = importlib.util.spec_from_file_location("release_guard", ROOT / ".github/scripts/release_guard.py")
 guard = importlib.util.module_from_spec(spec)
@@ -42,6 +44,15 @@ def test_a_release_counts_from_its_earliest_date():
     assert guard.released_on("v1.1.0", date(2030, 1, 5), entries, UTC) == []
 
 
+def test_the_station_and_the_portal_are_counted_apart():
+    entries = [("v1.0.0", at("2030-01-02", 9)), ("portal-v0.1.0", at("2030-01-02", 10)), ("very-old", at("2030-01-02", 11))]
+    day = date(2030, 1, 2)
+    assert guard.released_on("portal-v0.1.0", day, entries, UTC) == []
+    assert guard.released_on("v1.0.0", day, entries, UTC) == []
+    assert guard.released_on("portal-v0.1.1", day, entries, UTC) == ["portal-v0.1.0"]
+    assert guard.released_on("v1.0.1", day, entries, UTC) == ["v1.0.0"]
+
+
 def test_release_dates_read_the_api_shape():
     got = list(guard.release_dates([{"tag_name": "v1.0.0", "created_at": "2030-01-02T09:00:00Z"}, {"tag_name": "x"}]))
     assert got == [("v1.0.0", at("2030-01-02", 9))]
@@ -55,18 +66,29 @@ def test_the_script_against_a_real_checkout(tmp_path):
     git("init", "-q")
     git("commit", "-q", "--allow-empty", "-m", "one", date="2030-01-02T09:00:00Z")
     git("tag", "v1.0.0")
+    git("tag", "portal-v0.1.0")
     releases = tmp_path / "releases.json"
     releases.write_text(json.dumps([]))
-    run = lambda today: subprocess.run(
-        ["python3", str(ROOT / ".github/scripts/release_guard.py"), "--tag", "v1.0.1", "--tz", "UTC",
+    run = lambda today, tag="v1.0.1": subprocess.run(
+        ["python3", str(ROOT / ".github/scripts/release_guard.py"), "--tag", tag, "--tz", "UTC",
          "--releases", str(releases), "--today", today], cwd=tmp_path, capture_output=True, text=True)
     refused = run("2030-01-02")
-    assert refused.returncode == 1 and "v1.0.0 was already released" in refused.stdout
+    assert refused.returncode == 1 and "::error::v1.0.0 was already released" in refused.stdout
+    refused = run("2030-01-02", "portal-v0.1.1")
+    assert refused.returncode == 1 and "::error::portal-v0.1.0 was already released" in refused.stdout
     assert run("2030-01-03").returncode == 0
 
 
-def test_the_workflow_only_drafts_the_release():
-    wf = (ROOT / ".github/workflows/release.yml").read_text()
+@pytest.mark.parametrize("name", ["release.yml", "portal-release.yml"])
+def test_the_workflow_only_drafts_the_release(name):
+    wf = (ROOT / ".github/workflows" / name).read_text()
     assert "release_guard.py" in wf
     assert "gh release create" in wf and "--draft" in wf
     assert "--draft=false" not in wf and "gh release edit" not in wf
+
+
+def test_a_release_publishes_only_its_own_images():
+    station, portal = ((ROOT / ".github/workflows" / f).read_text() for f in ("release.yml", "portal-release.yml"))
+    assert 'tags: ["v*"]' in station and "portal-images.yml" not in station
+    assert 'tags: ["portal-v*"]' in portal and "portal-images.yml" in portal
+    assert "--latest=false" in portal                     # the "Latest" mark stays on the station's release

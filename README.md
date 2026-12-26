@@ -117,7 +117,7 @@ Home Assistant Green, use Docker on another computer instead.
 A station can stay at home and send its visits to a small site of its own on a rented server, for viewers who each
 have a login. Only named birds go there, clips go without sound, and nothing on the internet reaches into the home.
 It's off unless you set it up. [portal/README.md](portal/README.md) has every step, from an empty server to the first
-viewer, with ready-made images for amd64 and arm64.
+viewer, with ready-made images for amd64 and arm64. It has its own version numbers and [changelog](portal/CHANGELOG.md).
 
 ## Two stations
 
@@ -316,7 +316,8 @@ released) code.
    `ghcr.io/jbuck2005/unsubscribird:edge`, and the hourly pull from cron, or the two `docker compose` lines by hand)
    picks the build up. The pages show `v<version>-edge.<commit>`, so you can tell which build you are looking at.
 3. **Stage the release.** On `edge`, set the new version in both `app/wbs/__init__.py` and `addon/config.yaml`,
-   turn the top of `addon/CHANGELOG.md` into `## <version>`, and add the story to `RELEASES.md`. Then open a pull
+   turn the top of `addon/CHANGELOG.md` into `## <version>`, and add the story to `RELEASES.md`. (The portal has its
+   own: see [Releasing the portal](#releasing-the-portal).) Then open a pull
    request from `edge` into `main` and merge it. Merging publishes nothing.
    `edge` must survive that merge: a branch ruleset on `main` and `edge` with **Restrict deletions** (and **Block
    force pushes**) keeps GitHub's "Automatically delete head branches" from removing it, while topic branches are
@@ -334,7 +335,7 @@ never with a merge commit, so `edge` stays a line of single commits. A squash ke
    ```
 
    `.github/workflows/release.yml` checks that the tag matches both version files, and that no other release was
-   made the same day. It then builds and pushes `:<version>` and `:latest`, the portal's too, and **drafts**
+   made the same day. It then builds and pushes `:<version>` and `:latest`, and **drafts**
    a GitHub Release with the version's `RELEASES.md` section as its notes (the changelog section if it has none). It never publishes that
    release: read it over and press **Publish** on GitHub yourself.
 
@@ -342,6 +343,32 @@ never with a merge commit, so `edge` stays a line of single commits. A squash ke
 built, and nothing is published. Re-run the workflow the next day, or delete the tag (`git push origin :v0.30.0`)
 and push it again then. The day is counted in UTC unless the repository variable `RELEASE_TZ` (Settings → Secrets
 and variables → Actions → Variables) names another time zone, such as `America/New_York`.
+
+### Releasing the portal
+
+The portal (`portal/`) has its own version, changelog, tags and releases. Its first version is 0.1.0. The channels and
+steps are the same, with these differences:
+
+| | Station | Portal |
+|---|---|---|
+| Version | `app/wbs/__init__.py` and `addon/config.yaml` | `portal/birdportal/__init__.py` |
+| Changes | `addon/CHANGELOG.md`, `RELEASES.md` | `portal/CHANGELOG.md`, `portal/RELEASES.md` |
+| Tag | `v0.32.0` | `portal-v0.1.0` |
+| Workflow | `release.yml` | `portal-release.yml` |
+| Images | `unsubscribird` | `unsubscribird-portal`, `unsubscribird-portal-web` |
+
+```sh
+git checkout main && git pull
+git tag -a portal-v0.1.0 -m portal-v0.1.0 && git push origin portal-v0.1.0
+```
+
+* **One release a day is counted for each**, so the station and the portal can both be released on one day.
+* Both share one release page. When publishing the portal's draft, leave **Set as the latest release** unticked, so that
+  "Latest" stays on the station.
+* Both share `edge` and `main`, so merging `edge` brings the station's changes to `main` too. If `addon/` changed
+  since the station's last release, release the station as well: Home Assistant reads the add-on's options from `main`,
+  and the older image doesn't know new ones. If `portal/` changed, release the portal as well: its guide downloads the
+  settings files from `main`, and they belong with the newest images.
 
 ## Roadmap
 

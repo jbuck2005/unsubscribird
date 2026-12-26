@@ -3,7 +3,7 @@ name: Release
 # Publishes the images for the version in app/wbs/__init__.py and addon/config.yaml:
 #   ghcr.io/<owner>/amd64-unsubscribird and aarch64-unsubscribird   (the add-on pulls these)
 #   ghcr.io/<owner>/unsubscribird                                    (both, for docker compose)
-#   ghcr.io/<owner>/unsubscribird-portal and unsubscribird-portal-web   (the bird portal, portal/)
+# The bird portal has its own version and tags: portal-release.yml.
 # Releases are made by hand, when you choose: push a tag like v0.29.0 (it must match the version in both files).
 # Merging to main does NOT publish on its own, so main can hold a finished, unreleased version until you tag it.
 #
@@ -113,18 +113,10 @@ jobs:
               "$r/amd64-unsubscribird:$VERSION" "$r/aarch64-unsubscribird:$VERSION"
           done
 
-  portal:
-    needs: version
-    uses: ./.github/workflows/portal-images.yml
-    with:
-      version: ${{ needs.version.outputs.version }}
-      tag: ${{ needs.version.outputs.version }}
-      latest: true
-
   draft:
     # Only after every image is up. Drafts the GitHub Release with this version's RELEASES.md section as its notes,
     # and never publishes it: review it and press Publish yourself. A re-run leaves an existing release alone.
-    needs: [version, manifest, portal]
+    needs: [version, manifest]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -3,7 +3,8 @@
 A narrative history of un-subscribird releases. Each release is the code tagged `v<version>` on `main`, built
 into the images `ghcr.io/jbuck2005/unsubscribird:<version>` (and `:latest` for the newest). The short, bullet
 form of every change is in [`addon/CHANGELOG.md`](addon/CHANGELOG.md); this file is the readable story behind
-each version — what it is for and what changed in your day-to-day use.
+each version — what it is for and what changed in your day-to-day use. The bird portal has its own versions and its own
+[release log](portal/RELEASES.md).
 
 How versions move:
 

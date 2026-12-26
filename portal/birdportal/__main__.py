@@ -10,6 +10,7 @@
   erase --yes          delete every visit, picture and clip
   backup > file        the logins and the station's key as a file (use exec -T). Keep it private
   restore --yes < file put a backup in place of everything here (use exec -T); the station then sends its visits again
+  version              which version of the portal this is
 
 Name is what you called them in the invite.
 """
@@ -18,12 +19,15 @@ from __future__ import annotations
 
 import sys
 
-from . import invitation
+from . import invitation, version_label
 from .config import settings
 from .store import Store
 
 
 def main(args: list[str]) -> int:
+    if args == ["version"]:
+        print(version_label)
+        return 0
     store = Store(settings.data, settings.keep_days, settings.max_bytes)
     name = " ".join(args[1].split())[:40] if len(args) == 2 else ""
     match args[:1]:

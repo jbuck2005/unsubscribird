@@ -90,5 +90,4 @@ jobs:
     needs: tests
     uses: ./.github/workflows/portal-images.yml
     with:
-      version: edge.${{ github.sha }}
       tag: edge

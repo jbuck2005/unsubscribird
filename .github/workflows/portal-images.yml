@@ -3,16 +3,13 @@ name: Portal images
 # Publishes the bird portal's two images (portal/), for amd64 and arm64, once the portal's own checks pass:
 #   ghcr.io/<owner>/unsubscribird-portal       the site
 #   ghcr.io/<owner>/unsubscribird-portal-web   the firewall in front of it
-# edge.yml calls it for :edge, and release.yml for :<version> and :latest.
+# edge.yml calls it for :edge, and portal-release.yml for :<version> and :latest. The version written into them comes from
+# portal/birdportal/__init__.py.
 on:
   workflow_call:
     inputs:
-      version:
-        description: The version written into the images
-        type: string
-        required: true
       tag:
-        description: The tag to publish, such as edge or 0.32.0
+        description: The tag to publish, such as edge or 0.1.0
         type: string
         required: true
       latest:
@@ -48,6 +45,15 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - id: v
+        # As for the station: an :edge portal shows e.g. 0.1.0-edge.da495c4, a release the plain version.
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          v=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' portal/birdportal/__init__.py)
+          build=$([ "$TAG" != edge ] || echo "edge.${GITHUB_SHA::7}")
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "version=$v${build:+-$build}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
@@ -61,10 +67,11 @@ jobs:
           platforms: linux/${{ matrix.arch }}
           push: true
           provenance: false
+          build-args: PORTAL_BUILD=${{ steps.v.outputs.build }}
           tags: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:${{ inputs.tag }}-${{ matrix.arch }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.version=${{ inputs.version }}
+            org.opencontainers.image.version=${{ steps.v.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.arch }}
