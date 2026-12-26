@@ -2,17 +2,18 @@ name: Portal
 
 on:
   push:
-    branches: [main, edge]
+    branches: [main]
     paths: [portal/**, app/wbs/static/**, .github/workflows/portal.yml]
   pull_request:
     paths: [portal/**, app/wbs/static/**, .github/workflows/portal.yml]
   workflow_dispatch:
+  workflow_call:      # portal-images.yml runs this before publishing the images
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: portal-${{ github.workflow }}-${{ github.ref }}   # not the group of tests.yml, called by the same workflow
   cancel-in-progress: true
 
 jobs:
@@ -23,6 +24,7 @@ jobs:
       run:
         working-directory: portal
     env:
+      COMPOSE_FILE: compose.yaml:compose.build.yaml
       PORTAL_ADDRESS: birds.example.org
       PORTAL_WAF: "On"
     steps:
@@ -54,5 +56,11 @@ jobs:
           step=$(sed -n 's/^set-cookie: \(__Host-portal-step=[^;]*\).*/\1/Ip' /tmp/head)
           expect 303 -H "Cookie: $step" "${form[@]}" "name=robin" --data-urlencode "password=$own" --data-urlencode "again=$own" "$at/setup"
           expect 303 "${form[@]}" "name=robin" --data-urlencode "password=$own" "$at/login"
+          # The backup holds the logins, and goes back in
+          docker compose exec -T portal python -m birdportal backup > /tmp/backup
+          docker compose exec -T portal python -m birdportal remove Robin
+          docker compose exec -T portal python -m birdportal restore --yes < /tmp/backup
+          expect 303 "${form[@]}" "name=robin" --data-urlencode "password=$own" "$at/login"
+          expect 200 -H "Authorization: Bearer $key" "$at/api/station/hello"
       - if: failure()
         run: docker compose logs --tail 100

@@ -501,6 +501,49 @@ def test_the_commands(store, monkeypatch, capsys):
     assert command(["remove", "Robin"]) == 0 and store.check_login("Robin", PASSWORD) is None
 
 
+def test_a_backup_brings_the_logins_back_and_nothing_else(store, tmp_path, monkeypatch):
+    v, gone_later = viewer(store, "Robin"), "c" * 32
+    turn_on(v, store)
+    store.invite("Wren")
+    add(station(store), species="Song Sparrow")
+    key = store.new_station_key()
+    saved = store.backup()
+    assert b"Song Sparrow" not in saved and b"Wren" not in saved
+    store.drop_visit(gone_later, for_good=True)                        # removed after the backup was made
+
+    for target in (store, Store(tmp_path / "another server")):
+        before = target.meta("portal_id")
+        assert target.restore(saved) == 1
+        assert target.check_login("Robin", PASSWORD) and target.two_step(1) and target.station_key_ok(key)
+        assert target.meta("portal_id") not in (None, before)          # so the station sends its visits again
+        assert not target.one("SELECT 1 FROM visits") and list(target.media.iterdir()) == []
+        assert not target.one("SELECT 1 FROM sessions") and target.open_invites() == []
+        assert target.is_gone(gone_later) is (target is store)
+        monkeypatch.setattr(site, "store", target)
+        assert v.get("/api/day").status_code == 401
+
+
+def test_what_is_no_backup_changes_nothing(store):
+    viewer(store, "Robin")
+    other = sqlite3.connect(":memory:")
+    other.execute("CREATE TABLE x (y)")
+    for bad in (b"", b"no such thing", store.backup()[:5000], other.serialize()):
+        with pytest.raises(ValueError):
+            store.restore(bad)
+    assert store.check_login("Robin", PASSWORD)
+
+
+def test_the_compose_files_and_the_published_images_agree():
+    folder = ROOT / "portal"
+    compose = {f.name: f.read_text() for f in folder.glob("compose*.yaml")}
+    example = (folder / ".env.example").read_text()
+    for var in set(re.findall(r"\$\{(\w+)", "".join(compose.values()))):
+        assert re.search(rf"^{var}=", example, re.M), var
+    images = set(re.findall(r"image: ghcr\.io/jbuck2005/([\w-]+):\$\{PORTAL_TAG:-latest}", compose["compose.yaml"]))
+    published = (ROOT / ".github/workflows/portal-images.yml").read_text()
+    assert images == {"unsubscribird-portal", "unsubscribird-portal-web"} == set(re.findall(r"- image: ([\w-]+)", published))
+
+
 # ---- the station's side -----------------------------------------------------------------------------------------
 
 class Wire:

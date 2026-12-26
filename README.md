@@ -115,8 +115,9 @@ Home Assistant Green, use Docker on another computer instead.
 ## A private page for somebody else
 
 A station can stay at home and send its visits to a small site of its own on a rented server, for viewers who each
-have a login: [portal/README.md](portal/README.md). Only named birds go there, clips go without sound, and nothing
-on the internet reaches into the home. It's off unless you set it up.
+have a login. Only named birds go there, clips go without sound, and nothing on the internet reaches into the home.
+It's off unless you set it up. [portal/README.md](portal/README.md) has every step, from an empty server to the first
+viewer, with ready-made images for amd64 and arm64.
 
 ## Two stations
 
@@ -309,7 +310,8 @@ There are two channels. `edge` is where work lands and gets tried; `main` only e
 released) code.
 
 1. **Work goes into `edge`.** Open pull requests against `edge`. Each push there that passes the tests publishes
-   the `:edge` images, overwriting the last ones (`.github/workflows/edge.yml`). No version bump is needed.
+   the `:edge` images, the portal's too, overwriting the last ones (`.github/workflows/edge.yml`).
+   No version bump is needed.
 2. **Try it.** A Docker host that follows `:edge` (see [Published images](#published-images): `UNSUB_IMAGE` set to
    `ghcr.io/jbuck2005/unsubscribird:edge`, and the hourly pull from cron, or the two `docker compose` lines by hand)
    picks the build up. The pages show `v<version>-edge.<commit>`, so you can tell which build you are looking at.
@@ -332,8 +334,8 @@ never with a merge commit, so `edge` stays a line of single commits. A squash ke
    ```
 
    `.github/workflows/release.yml` checks that the tag matches both version files, and that no other release was
-   made the same day. It then builds and pushes `:<version>` and `:latest`, and **drafts** a GitHub Release with
-   the version's `RELEASES.md` section as its notes (the changelog section if it has none). It never publishes that
+   made the same day. It then builds and pushes `:<version>` and `:latest`, the portal's too, and **drafts**
+   a GitHub Release with the version's `RELEASES.md` section as its notes (the changelog section if it has none). It never publishes that
    release: read it over and press **Publish** on GitHub yourself.
 
 **One release a day.** A second `v*` tag on a day that already had a release fails the workflow before anything is
