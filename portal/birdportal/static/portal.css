@@ -8,12 +8,22 @@
   background: var(--panel); color: var(--text); }
 .door button { font: inherit; font-weight: 700; padding: 13px; border: 0; border-radius: 999px; background: var(--cta);
   color: var(--on-cta); cursor: pointer; }
+.door h2 { font: 800 22px "Montserrat", "Inter", sans-serif; margin: 0 0 8px; }
+.door p a, .hint a { color: var(--accent); }
+.door .go { display: block; margin-top: 20px; padding: 13px; border-radius: 999px; font-weight: 700; text-decoration: none;
+  background: var(--cta); color: var(--on-cta); }
+.door .go.plain { background: none; color: var(--accent); }
+.qr svg { width: 100%; max-width: 260px; height: auto; border-radius: 12px; }
+.codes { font: 600 18px ui-monospace, monospace; list-style: none; padding: 0; overflow-wrap: anywhere; }
+ul.codes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .hint { color: var(--muted); font-size: 15px; margin: 0; }
 .door > .hint { margin-top: 20px; }
 .error { color: var(--text); border-left: 4px solid var(--cta); padding: 6px 12px; margin: 0; }
 .error[hidden] { display: none; }
 #problem { margin: 12px 24px; }
 .quiet { font: inherit; font-size: 15px; border: 0; background: none; color: var(--muted); cursor: pointer; padding: 10px; white-space: nowrap; }
+a.quiet { text-decoration: none; }
+.me { display: flex; align-items: center; }
 .quiet:hover { color: var(--text); text-decoration: underline; }
 .tile { border: 0; padding: 0; font: inherit; color: inherit; text-align: left; display: block; width: 100%; }
 .tile .label span { font-weight: 500; color: var(--muted); }
@@ -21,4 +31,5 @@
 :is(button, a, input):focus-visible { outline: 3px solid var(--hover); outline-offset: 2px; }
 #v-ask { flex-basis: 100%; text-align: center; }
 #v-note[hidden] { display: none; }
-@media (max-width: 640px) { .viewer figure { max-width: 100%; } .kids-bar { justify-content: center; } }
+@media (max-width: 640px) { .viewer figure { max-width: 100%; } .kids-bar { justify-content: center; }
+  .me { flex-direction: column; align-items: flex-end; } .me .quiet { padding: 6px 0; } }

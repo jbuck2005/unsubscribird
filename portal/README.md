@@ -93,14 +93,24 @@ docker compose exec portal python -m birdportal key
 Restart the station. Its Status page then has a **Portal** card. The last 30 days are sent first, then each visit
 within a minute or so of being named. Later corrections and removals follow by themselves.
 
-**5. The viewers.** One link per person:
+**5. The viewers.** To invite by email, fill in the `PORTAL_SMTP_` lines in `.env` (any mailbox that can send; Gmail
+needs an [app password](https://myaccount.google.com/apppasswords)). Then, for each person:
+
+```sh
+docker compose run --rm invite "Robin" robin@example.org
+```
+
+The email holds the address of the portal, a temporary username and a temporary password. They work once, for 7 days,
+and open nothing but a page where the viewer has to choose a username and a strong password of their own. Whoever reads
+the email first can do that, so ask whether it arrived. The email address isn't stored.
+
+Without a mailbox, this prints the temporary login, for you to pass on in a way only they can read:
 
 ```sh
 docker compose exec portal python -m birdportal invite "Robin"
 ```
 
-The link works once, for 7 days, and lets them choose a password. Their device then stays signed in. Send it in a way
-only they can read: whoever opens it first gets the login.
+A device stays signed in for a year.
 
 **6. The firewall.** It starts by only writing down what it would block. After a few days of normal use, look at
 `docker compose logs web`. If nothing of your own shows up there, set `PORTAL_WAF=On` in `.env` and run
@@ -108,6 +118,8 @@ only they can read: whoever opens it first gets the login.
 
 ## What viewers can do
 
+* **Two-step login**, under **Account**, with any authenticator app (TOTP). Signing in on a new device then takes a code
+  from the app after the password. Eight recovery codes help when the phone is lost. It is each viewer's choice.
 * **Wrong bird?** marks the visit on the station's Review page, with their note.
 * **Remove** deletes a visit from the portal for everybody, for example when a person is in the picture. The station
   keeps its own copy and doesn't send that visit again.
@@ -118,7 +130,8 @@ only they can read: whoever opens it first gets the login.
 |---|---|
 | Update | `git pull && docker compose build --pull && docker compose up -d` |
 | See who has a login | `docker compose exec portal python -m birdportal viewers` |
-| Reset a forgotten password | make a new invite with the same name; it signs out their other devices |
+| Reset a forgotten password | invite them again with the same name; once used, it signs out their other devices |
+| Help with a lost phone and no recovery codes | `… python -m birdportal no-two-step "Robin"`, once you are sure it is them |
 | Sign out a lost phone | `… python -m birdportal signout "Robin"` |
 | Remove a login | `… python -m birdportal remove "Robin"` |
 | Replace the station's key | `… python -m birdportal key`; the old one stops working |
@@ -132,7 +145,8 @@ days are sent again.
 ## Good to know
 
 * Whoever controls the server can see what is on it, including the provider. Files aren't encrypted on its disk.
-* There is no second login step (such as a code from an app). Wrong passwords are limited per visitor and per name.
-* If the site is behind a service such as Cloudflare, set up your web server to restore visitors' real addresses.
-  Otherwise the limits count all visitors as a few.
+* Wrong passwords are limited per visitor and per name, and wrong codes per viewer.
+* The mail password is only given to the short-lived `invite` container. The site itself has neither it nor a way out.
+* With Cloudflare, set the address to **DNS only**. Through its proxy, Cloudflare sees the pictures and passwords, the
+  limits count all visitors as a few, and pages can redirect to themselves (its "Flexible" mode).
 * The firewall is a second line of defence. Keeping the server and this portal up to date matters more.

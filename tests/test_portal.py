@@ -1,6 +1,10 @@
 """The viewing portal (portal/) and the station's side of it (wbs/portal.py), talking to each other in memory."""
+import base64
 import io
 import os
+import re
+import smtplib
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -18,8 +22,9 @@ os.environ["PORTAL_DATA"] = tempfile.mkdtemp(prefix="portal-test-")
 os.environ["PORTAL_ADDRESS"] = "birds.example.org"
 
 from birdportal import app as site  # noqa: E402
+from birdportal import totp  # noqa: E402
 from birdportal.__main__ import main as command  # noqa: E402
-from birdportal.store import Store  # noqa: E402
+from birdportal.store import Store, hash_password  # noqa: E402
 from wbs import main  # noqa: E402
 from wbs.config import Settings  # noqa: E402
 from wbs.db import DB  # noqa: E402
@@ -37,7 +42,7 @@ JPEG = b"\xff\xd8\xff\xe0" + b"x" * 40
 def store(tmp_path, monkeypatch):
     fresh = Store(tmp_path / "portal")
     monkeypatch.setattr(site, "store", fresh)
-    for limit in (site.by_visitor, site.by_name, site.by_flag):
+    for limit in (site.by_visitor, site.by_name, site.by_code, site.by_flag):
         limit.hits.clear()
     return fresh
 
@@ -52,7 +57,9 @@ def station(store):
 
 def viewer(store, name="Robin"):
     c = browser(headers=ORIGIN)
-    assert c.post("/invite", data={"token": store.invite(name), "password": PASSWORD}).status_code == 303
+    login, temporary = store.invite(name)
+    assert c.post("/login", data={"name": login, "password": temporary}).headers["location"] == "/setup"
+    assert c.post("/setup", data={"name": name, "password": PASSWORD, "again": PASSWORD}).status_code == 303
     return c
 
 
@@ -96,24 +103,212 @@ def test_the_key_and_a_sign_in_open_different_doors(store):
     assert old.get("/api/station/hello").status_code == 401            # a new key ends the old one
 
 
-def test_an_invite_works_once_and_a_new_one_signs_out(store):
-    token = store.invite("Robin")
+def test_an_invite_is_swapped_for_their_own_login(store):
+    login, temporary = store.invite("Robin")
     c = browser(headers=ORIGIN)
-    assert c.post("/invite", data={"token": token, "password": "short"}).status_code == 400
-    r = c.post("/invite", data={"token": token, "password": PASSWORD})
+    r = c.post("/login", data={"name": login.upper(), "password": f" {temporary}\n"})      # copied out of an email
+    assert r.headers["location"] == "/setup"
+    for path in ("/api/day", "/account", f"/media/{PID}.jpg"):
+        assert c.get(path).status_code == 401                          # the temporary login shows nothing yet
+    assert "Robin" in c.get("/setup").text
+    own = {"name": "robin.r", "password": PASSWORD, "again": PASSWORD}
+    for bad in ({"name": login}, {"name": "ab"}, {"name": "<b>robin</b>"}, {"again": "something else"},
+                {"password": "short", "again": "short"}, {"password": temporary[:11], "again": temporary[:11]},
+                {"password": "Robin.R-password1234", "again": "Robin.R-password1234"},
+                {"password": "aaaaaaaaaaaaaaaa", "again": "aaaaaaaaaaaaaaaa"}):
+        r = c.post("/setup", data=own | bad)
+        assert r.status_code == 400 and 'class="error"' in r.text, bad
+    r = c.post("/setup", data=own)
     cookie = r.headers["set-cookie"].lower()
-    assert r.status_code == 303 and all(x in cookie for x in ("__host-portal=", "secure", "httponly", "samesite=lax"))
-    assert c.get("/api/day").status_code == 200
-    assert browser(headers=ORIGIN).post("/invite", data={"token": token, "password": PASSWORD}).status_code == 404
-    viewer(store)                                                       # forgotten password: another invite
-    assert c.get("/api/day").status_code == 401
+    assert r.headers["location"] == "/account"
+    assert all(x in cookie for x in ("__host-portal=", "secure", "httponly", "samesite=lax"))
+    assert c.get("/api/day").status_code == 200 and c.get("/setup").headers["location"] == "/login"
+    other = browser(headers=ORIGIN)
+    assert other.post("/login", data={"name": login, "password": temporary}).status_code == 401      # used up
+    assert other.post("/login", data={"name": "robin.r", "password": PASSWORD}).status_code == 303
     raw = b"".join(f.read_bytes() for f in store.path.parent.glob("portal.sqlite3*"))
-    assert token.encode() not in raw and PASSWORD.encode() not in raw
+    assert temporary.encode() not in raw and PASSWORD.encode() not in raw
 
 
-def test_an_old_invite_is_refused(store):
-    token = store.invite("Robin", now=time.time() - 8 * 86400)
-    assert browser(headers=ORIGIN).post("/invite", data={"token": token, "password": PASSWORD}).status_code == 404
+def test_a_new_invite_resets_a_forgotten_password(store):
+    c = viewer(store)
+    login, temporary = store.invite("robin")
+    new = browser(headers=ORIGIN)
+    new.post("/login", data={"name": login, "password": temporary})
+    assert 'value="Robin"' in new.get("/setup").text                    # they may keep their username
+    assert c.get("/api/day").status_code == 200                         # nothing changes until it is used
+    assert new.post("/setup", data={"name": "Bobbin", "password": PASSWORD + "!", "again": PASSWORD + "!"}).status_code == 303
+    assert c.get("/api/day").status_code == 401 and len(store.all("SELECT 1 FROM viewers")) == 1
+    assert store.check_login("Robin", PASSWORD) is None and store.check_login("bobbin", PASSWORD + "!")
+
+
+def test_two_people_cannot_have_one_username(store):
+    viewer(store)
+    login, temporary = store.invite("Wren")
+    c = browser(headers=ORIGIN)
+    c.post("/login", data={"name": login, "password": temporary})
+    own = {"name": "ROBIN", "password": PASSWORD, "again": PASSWORD}
+    assert c.post("/setup", data=own).status_code == 409
+    assert c.post("/setup", data=own | {"name": "Wren"}).status_code == 303                      # the invite still works
+
+
+def test_an_old_or_replaced_invite_is_refused(store):
+    old = store.invite("Robin", now=time.time() - 8 * 86400)
+    replaced, _ = store.invite("Wren"), store.invite("Wren")
+    for name, password in (old, replaced):
+        assert browser(headers=ORIGIN).post("/login", data={"name": name, "password": password}).status_code == 401
+
+
+def test_logins_from_before_usernames_still_work(tmp_path):
+    (tmp_path / "old").mkdir()
+    db = sqlite3.connect(tmp_path / "old/portal.sqlite3")
+    db.executescript("""CREATE TABLE viewers (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                                              password TEXT NOT NULL, created REAL NOT NULL);
+                        CREATE TABLE invites (hash TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, expires REAL NOT NULL);""")
+    db.execute("INSERT INTO viewers VALUES (1, 'Robin', ?, 0)", (hash_password(PASSWORD),))
+    db.execute("INSERT INTO invites VALUES ('x', 'Wren', 9e9)")
+    db.commit()
+    db.close()
+    for _ in range(2):                                                  # and again at the next start
+        old = Store(tmp_path / "old")
+        assert old.check_login("robin", PASSWORD) == ("viewer", "1") and old.viewer("Robin") == 1
+    assert old.invited(old.invite("Wren")[0])["person"] == "Wren"
+
+
+# ---- two-step login ----------------------------------------------------------------------------------------------
+
+def test_the_codes_are_the_standard_ones():
+    secret = base64.b32encode(b"12345678901234567890").decode()         # RFC 6238, appendix B (its last 6 digits)
+    for now, code in ((59, "287082"), (1111111109, "081804"), (1234567890, "005924"), (20000000000, "353130")):
+        assert totp.matches(secret, f"{code[:3]} {code[3:]}", now) == now // 30
+        assert totp.matches(secret, code, now + 30) and not totp.matches(secret, code, now + 90)
+    assert totp.matches(secret, "") is None and totp.matches(secret, "٢٨٧٠٨٢", 59) is None
+
+
+def turn_on(c, store):
+    """Turn two-step login on in this browser; returns the secret and the recovery codes."""
+    r = c.post("/account/two-step", data={"password": PASSWORD})
+    secret = store.waiting_totp(1)
+    assert r.status_code == 200 and "<svg" in r.text and secret[:4] in r.text
+    r = c.post("/account/two-step/on", data={"code": totp.code(secret, int(time.time() // 30))})
+    assert r.status_code == 200
+    return secret, re.findall(r"<li>(.+?)</li>", r.text)
+
+
+def sign_in(code=None):
+    c = browser(headers=ORIGIN)
+    r = c.post("/login", data={"name": "Robin", "password": PASSWORD})
+    return (c, r) if code is None else (c, c.post("/code", data={"code": code}))
+
+
+def test_two_step_login(store):
+    c, other = viewer(store), sign_in()[0]
+    assert c.post("/account/two-step", data={"password": "wrong"}).status_code == 401
+    secret, recovery = turn_on(c, store)
+    assert len(set(recovery)) == 8 and c.get("/api/day").status_code == 200
+    assert other.get("/api/day").status_code == 401                     # other devices are signed out
+    now = int(time.time() // 30)
+    c2, r = sign_in()
+    assert r.headers["location"] == "/code" and c2.get("/code").status_code == 200
+    assert c2.get("/api/day").status_code == 401                        # the password alone opens nothing
+    assert c2.post("/code", data={"code": totp.code(secret, now)}).status_code == 401      # it was used to turn it on
+    assert c2.post("/code", data={"code": totp.code(secret, now + 1)}).headers["location"] == "/"
+    assert c2.get("/api/day").status_code == 200 and c2.get("/code").headers["location"] == "/login"
+    assert sign_in(recovery[0].upper())[1].status_code == 303 and sign_in(recovery[0])[1].status_code == 401
+    raw = b"".join(f.read_bytes() for f in store.path.parent.glob("portal.sqlite3*"))
+    assert recovery[1].encode() not in raw
+    assert c2.post("/account/two-step/off", data={"password": "wrong"}).status_code == 401 and store.two_step(1)
+    assert c2.post("/account/two-step/off", data={"password": PASSWORD}).status_code == 303 and not store.two_step(1)
+
+
+def test_a_new_password_does_not_get_around_two_step_login(store):
+    turn_on(viewer(store), store)
+    login, temporary = store.invite("Robin")
+    c = browser(headers=ORIGIN)
+    c.post("/login", data={"name": login, "password": temporary})
+    r = c.post("/setup", data={"name": "Robin", "password": PASSWORD, "again": PASSWORD})
+    assert r.headers["location"] == "/code" and c.get("/api/day").status_code == 401
+
+
+def test_codes_cannot_be_guessed(store):
+    secret, recovery = turn_on(viewer(store), store)
+    c, _ = sign_in()
+    assert [c.post("/code", data={"code": "000000"}).status_code for _ in range(6)] == [401] * 5 + [429]
+    assert sign_in(recovery[0])[1].status_code == 429                   # counted per viewer, not per browser
+
+
+def test_a_half_done_sign_in_ends_by_itself(store, monkeypatch):
+    turn_on(viewer(store), store)
+    c, _ = sign_in()
+    with store.tx() as t:
+        t.execute("UPDATE steps SET expires=0")
+    assert c.get("/code").headers["location"] == c.post("/code", data={"code": "1"}).headers["location"] == "/login"
+    assert browser(headers=ORIGIN).post("/setup", data={}).headers["location"] == "/login"
+
+
+# ---- invites by email --------------------------------------------------------------------------------------------
+
+class Server:
+    """smtplib.SMTP and SMTP_SSL, as birdportal.mail uses them."""
+    log, fails = [], None
+
+    def __init__(self, host, port, timeout, context=None):
+        self.log.append(("connect", host, port, bool(context and context.check_hostname)))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        pass
+
+    def starttls(self, context):
+        self.log.append(("starttls", context.check_hostname))
+
+    def login(self, user, password):
+        self.log.append(("login", user, password))
+        if self.fails:
+            raise self.fails
+
+    def send_message(self, m):
+        self.log.append(m)
+
+
+@pytest.fixture
+def mailbox(store, monkeypatch):
+    monkeypatch.setattr("birdportal.__main__.Store", lambda *a: store)
+    monkeypatch.setattr("birdportal.mail.smtplib.SMTP", Server)
+    monkeypatch.setattr("birdportal.mail.smtplib.SMTP_SSL", Server)
+    for k, v in dict(smtp_host="mail.example.org", smtp_port=465, smtp_user="birds@example.org", smtp_password="hush",
+                     mail_from="birds@example.org").items():
+        monkeypatch.setattr(site.settings, k, v)
+    Server.log, Server.fails = [], None
+    return Server
+
+
+def test_an_invite_by_email(store, mailbox, capsys, monkeypatch):
+    assert command(["invite", "Robin", "robin@example.net"]) == 0
+    assert mailbox.log[:2] == [("connect", "mail.example.org", 465, True), ("login", "birds@example.org", "hush")]
+    m, text = mailbox.log[2], mailbox.log[2].get_content()
+    login, password = re.search(r"Username +(\S+)", text)[1], re.search(r"Password +(\S+)", text)[1]
+    assert m["To"] == "robin@example.net" and f"{URL}/login" in text
+    assert store.check_login(login, password) == ("invite", login)
+    said = capsys.readouterr().out
+    assert "Sent" in said and login not in said and password not in said                  # only in the email
+    raw = b"".join(f.read_bytes() for f in store.path.parent.glob("portal.sqlite3*"))
+    assert b"example.net" not in raw                                    # the address isn't kept
+    monkeypatch.setattr(site.settings, "smtp_port", 587)
+    command(["invite", "Robin", "robin@example.net"])
+    assert mailbox.log[3:5] == [("connect", "mail.example.org", 587, False), ("starttls", True)]
+
+
+def test_an_invite_that_cannot_be_sent_is_withdrawn(store, mailbox, capsys, monkeypatch):
+    mailbox.fails = smtplib.SMTPAuthenticationError(535, b"no")
+    assert command(["invite", "Robin", "robin@example.net"]) == 1 and "refused" in capsys.readouterr().out
+    for to in ("robin", "robin@example.net\nBcc: all@example.net", "a@b.c,d@e.f"):
+        assert command(["invite", "Robin", to]) == 1
+    monkeypatch.setattr(site.settings, "smtp_host", "")
+    assert command(["invite", "Robin", "robin@example.net"]) == 1 and "set up" in capsys.readouterr().out
+    assert not store.one("SELECT 1 FROM invites")
 
 
 def test_signing_in_and_out(store):
@@ -203,11 +398,14 @@ def test_the_commands(store, monkeypatch, capsys):
     monkeypatch.setattr("birdportal.__main__.Store", lambda *a: store)
     assert command(["key"]) == 0 and "UNSUB_PORTAL_KEY=" in capsys.readouterr().out
     assert command(["invite", "Robin"]) == 0
-    token, name = capsys.readouterr().out.strip().rsplit("#", 1)[1].split(".")
-    assert name == store.invited(token) == "Robin"
+    said = dict(line.split(": ", 1) for line in capsys.readouterr().out.splitlines() if line.startswith(("User", "Pass")))
+    assert store.check_login(said["Username"], said["Password"]) == ("invite", said["Username"])
     v = viewer(store, "Robin")
     command(["viewers"])
-    assert "Robin: signed in on 1 device(s)" in capsys.readouterr().out
+    assert "Robin: username Robin, signed in on 1 device(s), two-step login off" in capsys.readouterr().out
+    turn_on(v, store)
+    assert command(["no-two-step", "robin"]) == 0 and not store.two_step(1)
+    assert command(["key", "x", "y"]) == command(["invite"]) == 2
     command(["signout", "Robin"])
     assert v.get("/api/day").status_code == 401
     add(station(store))

@@ -1,0 +1,13 @@
+{% extends "_base.html" %}{% import "_brand.html" as brand %}
+{% block body %}
+<main class="door">
+  <img src="/shared/brand/mark-192.png" alt="">
+  <h1>{{ brand.wordmark(site) }}</h1>
+  <form method="post" action="/code">
+    <label>Code from your authenticator app <input name="code" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="40" required autofocus></label>
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    <button>Sign in</button>
+  </form>
+  <p class="hint">No phone at hand? Type one of your recovery codes instead.</p>
+</main>
+{% endblock %}

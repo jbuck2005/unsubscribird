@@ -1,7 +1,7 @@
 """The portal's web app: a sign-in, the day's birds, their clips, and the door the home station uploads through.
 
 Three rules hold it together:
-* Every page, picture and clip needs a viewer's sign-in; only the sign-in and invite pages and their styles don't.
+* Every page, picture and clip needs a viewer's sign-in; only the sign-in pages and their styles don't.
 * The station's key opens /api/station and nothing else, and a viewer's sign-in never opens /api/station.
 * Uploads are never trusted: random ids only, a size limit while reading, and the file must start like a JPEG or MP4.
 """
@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
 
+import segno
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -29,15 +30,20 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from . import totp
 from .config import settings
-from .store import KINDS, MAX_PASSWORD, MIN_PASSWORD, SESSION_S, VISIT_ID, Store
+from .store import KINDS, MAX_PASSWORD, MIN_PASSWORD, SESSION_S, STEP_S, VISIT_ID, NameTaken, Store
 
 HERE = Path(__file__).resolve().parent
 SHARED = next(p for p in (HERE / "shared", HERE.parents[1] / "app/wbs/static") if p.is_dir())   # image, or the repo
 LOG = logging.getLogger("portal")
 COOKIE = "__Host-portal"        # the prefix makes browsers insist on HTTPS and on this exact address
+STEP = "__Host-portal-step"     # half-way through signing in: opens nothing but the next page
 MAX_PHOTO = 5_000_000
-OPEN = {"/login", "/invite", "/healthz", "/robots.txt"}
+USERNAME = re.compile(r"[\w.@ -]{3,40}")
+EASY = {"password", "passwort", "motdepasse", "qwerty", "azerty", "letmein", "welcome", "123456789", "12345678", "123456",
+        "1234", "abcdef", "abc123", "iloveyou", "birds", "bird", "feeder"}
+OPEN = {"/login", "/setup", "/code", "/healthz", "/robots.txt"}
 TIDY_EVERY_S = 3600
 HEADERS = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
@@ -71,7 +77,7 @@ class Limit:
 
 
 store = Store(settings.data, settings.keep_days, settings.max_bytes)
-by_visitor, by_name, by_flag = Limit(10, 900), Limit(30, 3600), Limit(60, 3600)
+by_visitor, by_name, by_code, by_flag = Limit(10, 900), Limit(30, 3600), Limit(5, 900), Limit(60, 3600)
 
 
 @asynccontextmanager
@@ -147,10 +153,26 @@ def robots():
 
 
 # ---- signing in ---------------------------------------------------------------------------------------------
-def signed_in(viewer: int) -> RedirectResponse:
-    r = RedirectResponse("/", 303)
-    r.set_cookie(COOKIE, store.sign_in(viewer), max_age=SESSION_S, path="/", secure=True, httponly=True, samesite="lax")
+# A right password leads to the birds, to the page for a code (two-step login), or, for the temporary login of an
+# invite, to the page where the viewer chooses their own. A short-lived cookie remembers it in between.
+SAFE = dict(path="/", secure=True, httponly=True, samesite="lax")
+TOO_MANY = "Too many tries. Wait a while and try again."
+
+
+def go(to: str, session: int | None = None, step: str | None = None) -> RedirectResponse:
+    """On to the next page: signed in as `session`, or with `step` still to do. Ends the step before it."""
+    r = RedirectResponse(to, 303)
+    if session is not None:
+        r.set_cookie(COOKIE, store.sign_in(session), max_age=SESSION_S, **SAFE)
+    if step is None:
+        r.delete_cookie(STEP, path="/", secure=True, httponly=True)
+    else:
+        r.set_cookie(STEP, step, max_age=STEP_S, **SAFE)
     return r
+
+
+def password_was_right(viewer: int, then: str = "/") -> RedirectResponse:
+    return go("/code", step=store.start_step("code", str(viewer))) if store.two_step(viewer) else go(then, session=viewer)
 
 
 @app.get("/login", response_class=HTMLResponse)
@@ -164,36 +186,147 @@ def login(request: Request, name: Annotated[str, Form(max_length=80)] = "",
     name = " ".join(name.split())
     who = [(by_visitor, visitor(request)), (by_name, name.casefold())]
     if any(limit.full(key) for limit, key in who):
-        return page(request, "login.html", 429, error="Too many tries. Wait a while and try again.")
-    viewer = store.check_login(name, password)
+        return page(request, "login.html", 429, error=TOO_MANY)
+    match store.check_login(name, password):
+        case ("viewer", viewer):
+            return password_was_right(int(viewer))
+        case ("invite", temporary):
+            return go("/setup", step=store.start_step("setup", temporary))
+    for limit, key in who:
+        limit.hit(key)
+    return page(request, "login.html", 401, error="That username and password don't match.", name=name)
+
+
+def weak(password: str, *known: str) -> str | None:
+    """What is wrong with a new password, or None. Length counts, and only what isn't easily guessed counts to it."""
+    if len(password) < MIN_PASSWORD:
+        return f"Choose a password of at least {MIN_PASSWORD} characters."
+    rest = password.casefold()
+    for word in sorted({w for k in known for w in (k.casefold(), *k.casefold().split()) if len(w) > 2} | EASY, key=len, reverse=True):
+        rest = rest.replace(word, "")
+    if len(rest) < 8 or len(set(rest)) < 6:
+        return "That password is too easy to guess. A few words that don't belong together work well."
+    return None
+
+
+def own_login(request: Request, invite, status: int = 200, name: str = "", error: str | None = None):
+    return page(request, "setup.html", status, person=invite["person"], name=name, error=error, least=MIN_PASSWORD)
+
+
+@app.get("/setup", response_class=HTMLResponse)
+def setup_page(request: Request):
+    invite = store.invited(store.step(request.cookies.get(STEP), "setup") or "")
+    return own_login(request, invite, name=invite["name"] or "") if invite else RedirectResponse("/login", 303)
+
+
+@app.post("/setup")
+def setup(request: Request, name: Annotated[str, Form(max_length=80)] = "",
+          password: Annotated[str, Form(max_length=MAX_PASSWORD)] = "",
+          again: Annotated[str, Form(max_length=MAX_PASSWORD)] = ""):
+    token = request.cookies.get(STEP, "")
+    invite = store.invited(store.step(token, "setup") or "")
+    if not invite:
+        return RedirectResponse("/login", 303)
+    name = " ".join(name.split())
+    error = None
+    if not USERNAME.fullmatch(name):
+        error = "Choose a username of 3 to 40 letters, digits, spaces or . _ - @"
+    elif name.casefold() == invite["login"].casefold():
+        error = "Choose a username of your own, not the temporary one."
+    elif password != again:
+        error = "The two passwords aren't the same."
+    else:
+        error = weak(password, name, invite["person"], settings.name, settings.address)
+    if error:
+        return own_login(request, invite, 400, name, error)
+    try:
+        viewer = store.accept_invite(invite["login"], name, password)
+    except NameTaken:
+        return own_login(request, invite, 409, name, "Somebody has that username already. Choose another.")
     if viewer is None:
-        for limit, key in who:
-            limit.hit(key)
-        return page(request, "login.html", 401, error="That name and password don't match.", name=name)
-    return signed_in(viewer)
+        return RedirectResponse("/login", 303)
+    store.end_step(token)
+    return password_was_right(viewer, then="/account")
 
 
-@app.get("/invite", response_class=HTMLResponse)
-def invite_page(request: Request):
-    """The code sits after the # of the link, which browsers don't send: it stays out of every log on the way."""
-    return page(request, "invite.html", least=MIN_PASSWORD)
+@app.get("/code", response_class=HTMLResponse)
+def code_page(request: Request):
+    return page(request, "code.html") if store.step(request.cookies.get(STEP), "code") else RedirectResponse("/login", 303)
 
 
-@app.post("/invite")
-def accept(request: Request, token: Annotated[str, Form(max_length=100)] = "",
-           password: Annotated[str, Form(max_length=MAX_PASSWORD)] = ""):
-    if by_visitor.full(visitor(request)):
-        return page(request, "invite.html", 429, least=MIN_PASSWORD, error="Too many tries. Wait a while and try again.")
-    name = store.invited(token)
-    if name is None:
-        by_visitor.hit(visitor(request))
-        return page(request, "invite.html", 404, least=MIN_PASSWORD,
-                    error="This link was already used or is too old. Ask for a new one.")
-    if len(password) < MIN_PASSWORD or password.casefold() == name.casefold():
-        return page(request, "invite.html", 400, least=MIN_PASSWORD, token=token, name=name,
-                    error=f"Choose a password of at least {MIN_PASSWORD} characters.")
-    viewer = store.accept_invite(token, password)
-    return signed_in(viewer) if viewer else RedirectResponse("/login", 303)
+@app.post("/code")
+def code(request: Request, code: Annotated[str, Form(max_length=40)] = ""):
+    token = request.cookies.get(STEP, "")
+    viewer = store.step(token, "code")
+    if not viewer:
+        return RedirectResponse("/login", 303)
+    if by_code.full(viewer):
+        return page(request, "code.html", 429, error=TOO_MANY)
+    if not store.code_ok(int(viewer), code):
+        by_code.hit(viewer)
+        return page(request, "code.html", 401, error="That code isn't right, or was used already. Wait for the next one.")
+    store.end_step(token)
+    return go("/", session=int(viewer))
+
+
+# ---- two-step login, for a viewer who is signed in ------------------------------------------------------------
+def account(request: Request, status: int = 200, **more):
+    return page(request, "account.html", status, **{"viewer": request.state.viewer["name"],
+                                                    "on": bool(request.state.viewer["two_step"])} | more)
+
+
+@app.get("/account", response_class=HTMLResponse)
+def account_page(request: Request):
+    return account(request)
+
+
+def confirmed(request: Request, password: str):
+    """Changing how somebody signs in needs their password: a phone left on the table isn't enough. Returns the page
+    to show when it is wrong, else None."""
+    viewer = str(request.state.viewer["id"])
+    if by_code.full(viewer):
+        return account(request, 429, error=TOO_MANY)
+    if not store.viewer_password_ok(int(viewer), password):
+        by_code.hit(viewer)
+        return account(request, 401, error="That isn't your password.")
+    return None
+
+
+def scan(request: Request, secret: str, status: int = 200, error: str | None = None):
+    link = totp.link(secret, settings.name, request.state.viewer["name"])
+    qr = segno.make(link, error="m", micro=False)
+    return account(request, status, error=error, link=link, secret=" ".join(re.findall(".{1,4}", secret)),
+                   qr=qr.svg_inline(scale=5, border=4, light="#fff", dark="#000", omitsize=True))
+
+
+@app.post("/account/two-step")
+def two_step(request: Request, password: Annotated[str, Form(max_length=MAX_PASSWORD)] = ""):
+    if request.state.viewer["two_step"]:
+        return RedirectResponse("/account", 303)
+    return confirmed(request, password) or scan(request, store.new_totp(request.state.viewer["id"]))
+
+
+@app.post("/account/two-step/on")
+def two_step_on(request: Request, code: Annotated[str, Form(max_length=40)] = ""):
+    viewer = request.state.viewer["id"]
+    secret = store.waiting_totp(viewer)
+    if not secret:
+        return RedirectResponse("/account", 303)
+    if by_code.full(str(viewer)):
+        return account(request, 429, error=TOO_MANY)
+    codes = store.turn_on_totp(viewer, code, keep=request.cookies[COOKIE])
+    if codes is None:
+        by_code.hit(str(viewer))
+        return scan(request, secret, 401, "That code isn't right. Check that your phone sets its clock by itself.")
+    return account(request, on=True, codes=codes)
+
+
+@app.post("/account/two-step/off")
+def two_step_off(request: Request, password: Annotated[str, Form(max_length=MAX_PASSWORD)] = ""):
+    if wrong := confirmed(request, password):
+        return wrong
+    store.turn_off_totp(request.state.viewer["id"])
+    return RedirectResponse("/account", 303)
 
 
 @app.post("/logout")
@@ -207,7 +340,7 @@ def logout(request: Request):
 # ---- what viewers see ---------------------------------------------------------------------------------------
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
-    return page(request, "home.html", viewer=request.state.viewer)
+    return page(request, "home.html", viewer=request.state.viewer["name"])
 
 
 def visit_id(visit: str) -> str:
@@ -268,9 +401,10 @@ def wrong(request: Request, visit: Visit, body: Note):
     """"Wrong bird?": kept until the station collects it."""
     if not store.one("SELECT 1 FROM visits WHERE id=?", visit):
         raise HTTPException(404)
-    if by_flag.full(request.state.viewer):
+    who = str(request.state.viewer["id"])
+    if by_flag.full(who):
         raise HTTPException(429, "too many at once, try again later")
-    by_flag.hit(request.state.viewer)
+    by_flag.hit(who)
     store.feedback(visit, "wrong", " ".join(body.note.split())[:80])
     return {"ok": True}
 

@@ -44,5 +44,17 @@ jobs:
           expect 403 "$at/login?x=1%27%20OR%201=1--%20UNION%20SELECT%20password"
           expect 403 "$at/login?x=%3Cscript%3Ealert(1)%3C/script%3E"
           host=other.example expect 421 "$at/login"
+          # A temporary login, swapped for one with a password that looks like an attack
+          invite=$(docker compose exec -T portal python -m birdportal invite "Robin")
+          user=$(sed -n 's/^Username: //p' <<< "$invite"); pass=$(sed -n 's/^Password: //p' <<< "$invite")
+          own="' OR 1=1; -- <script>SELECT seeds"
+          form=(-H "Origin: https://birds.example.org" --data-urlencode)
+          curl -s -o /dev/null -D /tmp/head -H "Host: birds.example.org" "${form[@]}" "name=$user" --data-urlencode "password=$pass" "$at/login"
+          grep -i '^location: /setup' /tmp/head
+          step=$(sed -n 's/^set-cookie: \(__Host-portal-step=[^;]*\).*/\1/Ip' /tmp/head)
+          expect 303 -H "Cookie: $step" "${form[@]}" "name=robin" --data-urlencode "password=$own" --data-urlencode "again=$own" "$at/setup"
+          expect 303 "${form[@]}" "name=robin" --data-urlencode "password=$own" "$at/login"
+          # Emailing one, without a mail server set up: the container starts and says so
+          { docker compose run --rm invite "Robin" robin@example.org || true; } | grep "Email isn't set up"
       - if: failure()
         run: docker compose logs --tail 100

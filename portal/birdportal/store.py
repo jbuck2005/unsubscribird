@@ -1,7 +1,8 @@
 """What the portal keeps: visits, viewers and their logins, in SQLite, with the pictures and clips beside it.
 
-Secrets (the station's key, invites, sign-ins) are kept only as hashes, and passwords only as scrypt, so a copy of
-the database signs nobody in.
+Secrets (the station's key, sign-ins, recovery codes) are kept only as hashes, and passwords only as scrypt, so a copy
+of the database signs nobody in. The secret behind a viewer's two-step codes has to be readable, but opens nothing
+without their password.
 """
 
 from __future__ import annotations
@@ -21,11 +22,16 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from . import totp
+
 DAY = 86400
 INVITE_S = 7 * DAY
+STEP_S = 15 * 60               # to choose a username and password, or to type a code
 SESSION_S = 365 * DAY
-MIN_PASSWORD = 10
+MIN_PASSWORD = 12
 MAX_PASSWORD = 200
+RECOVERY_CODES = 8
+READABLE = "abcdefghjkmnpqrstuvwxyz23456789"     # no 0/o or 1/l/i: people type these
 MIN_FREE_BYTES = 1_000_000_000      # stop taking uploads when the disk has less than this left
 VISIT_ID = re.compile(r"[0-9a-f]{32}")
 KINDS = {"jpg": "image/jpeg", "mp4": "video/mp4"}
@@ -40,12 +46,26 @@ CREATE INDEX IF NOT EXISTS visits_day ON visits(day, ts);
 CREATE TABLE IF NOT EXISTS gone (id TEXT PRIMARY KEY);          -- removed here: never taken again
 CREATE TABLE IF NOT EXISTS viewers (
     id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, password TEXT NOT NULL, created REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS invites (hash TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, expires REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (
     hash TEXT PRIMARY KEY, viewer INTEGER NOT NULL REFERENCES viewers(id) ON DELETE CASCADE, expires REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS feedback (
     id INTEGER PRIMARY KEY, visit TEXT NOT NULL, kind TEXT NOT NULL, note TEXT NOT NULL, created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS steps (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, ref TEXT NOT NULL, expires REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS recovery (
+    viewer INTEGER NOT NULL REFERENCES viewers(id) ON DELETE CASCADE, hash TEXT NOT NULL);
 """
+# name is the username the viewer chose; person is what whoever runs the portal called them in the invite.
+VIEWER_COLUMNS = {"person": "TEXT COLLATE NOCASE", "totp": "TEXT", "totp_new": "TEXT", "totp_last": "INTEGER NOT NULL DEFAULT 0"}
+INVITES = """CREATE TABLE IF NOT EXISTS invites (
+    login TEXT PRIMARY KEY COLLATE NOCASE, person TEXT NOT NULL COLLATE NOCASE, password TEXT NOT NULL, expires REAL NOT NULL)"""
+
+
+class NameTaken(Exception):
+    pass
+
+
+def readable(n: int) -> str:
+    return "".join(secrets.choice(READABLE) for _ in range(n))
 
 
 def digest(secret: str) -> str:
@@ -74,6 +94,15 @@ class Store:
         self._local = threading.local()
         with self.tx() as c:
             c.executescript(SCHEMA)
+            have = {r["name"] for r in c.execute("PRAGMA table_info(viewers)")}
+            for column, kind in VIEWER_COLUMNS.items():
+                if column not in have:
+                    c.execute(f"ALTER TABLE viewers ADD COLUMN {column} {kind}")
+            c.execute("UPDATE viewers SET person=name WHERE person IS NULL")
+            c.execute("CREATE UNIQUE INDEX IF NOT EXISTS viewers_person ON viewers(person)")
+            if "hash" in {r["name"] for r in c.execute("PRAGMA table_info(invites)")}:
+                c.execute("DROP TABLE invites")          # invite links, from before invites were a temporary login
+            c.execute(INVITES)
             c.execute("INSERT OR IGNORE INTO meta VALUES ('portal_id', ?)", (secrets.token_hex(16),))
         os.chmod(self.path, 0o600)
 
@@ -118,37 +147,77 @@ class Store:
     def station_key_ok(self, key: str) -> bool:
         return hmac.compare_digest(digest(key), self.meta("station_key") or "none")
 
-    # ---- viewers ----------------------------------------------------------------------------------------
-    def invite(self, name: str, now: float | None = None) -> str:
-        """A one-time code for `name` to choose a password with. For somebody who has one, it is the way to a new one."""
-        token = secrets.token_urlsafe(32)
+    # ---- invites ----------------------------------------------------------------------------------------
+    def invite(self, person: str, now: float | None = None) -> tuple[str, str]:
+        """A temporary login and password for `person`, who swaps both for their own when they first sign in.
+        For somebody who has a login already, it is the way to a new password."""
+        login = "guest-" + readable(6)
+        password = "-".join(readable(4) for _ in range(4))
         with self.tx() as c:
-            c.execute("DELETE FROM invites WHERE name=? OR expires < ?", (name, now or time.time()))
-            c.execute("INSERT INTO invites VALUES (?,?,?)", (digest(token), name, (now or time.time()) + INVITE_S))
-        return token
+            c.execute("DELETE FROM invites WHERE person=? OR expires < ?", (person, now or time.time()))
+            c.execute("INSERT INTO invites VALUES (?,?,?,?)",
+                      (login, person, hash_password(password), (now or time.time()) + INVITE_S))
+        return login, password
 
-    def invited(self, token: str) -> str | None:
-        r = self.one("SELECT name FROM invites WHERE hash=? AND expires > ?", digest(token), time.time())
-        return r and r["name"]
+    def withdraw(self, login: str) -> None:
+        with self.tx() as c:
+            c.execute("DELETE FROM invites WHERE login=?", (login,))
 
-    def accept_invite(self, token: str, password: str) -> int | None:
-        """Use up the invite and set the password; signs the person out everywhere else. None: no such invite."""
+    def invited(self, login: str) -> sqlite3.Row | None:
+        """The open invite with this temporary login: who it is for, and the username they have if they had one."""
+        return self.one("""SELECT i.login, i.person, v.name FROM invites i LEFT JOIN viewers v ON v.person=i.person
+                           WHERE i.login=? AND i.expires > ?""", login, time.time())
+
+    def accept_invite(self, login: str, name: str, password: str) -> int | None:
+        """Use up the invite and set the viewer's own username and password; signs them out everywhere else.
+        Two-step login stays on if it was. None: no such invite. NameTaken: somebody else has that username."""
         stored = hash_password(password)
-        with self.tx() as c:
-            r = c.execute("DELETE FROM invites WHERE hash=? AND expires > ? RETURNING name",
-                          (digest(token), time.time())).fetchone()
-            if r is None:
-                return None
-            c.execute("""INSERT INTO viewers(name, password, created) VALUES (?,?,?)
-                         ON CONFLICT(name) DO UPDATE SET password=excluded.password""", (r["name"], stored, time.time()))
-            viewer = c.execute("SELECT id FROM viewers WHERE name=?", (r["name"],)).fetchone()["id"]
-            c.execute("DELETE FROM sessions WHERE viewer=?", (viewer,))
+        try:
+            with self.tx() as c:
+                r = c.execute("DELETE FROM invites WHERE login=? AND expires > ? RETURNING person",
+                              (login, time.time())).fetchone()
+                if r is None:
+                    return None
+                c.execute("""INSERT INTO viewers(name, password, created, person) VALUES (?,?,?,?)
+                             ON CONFLICT(person) DO UPDATE SET name=excluded.name, password=excluded.password""",
+                          (name, stored, time.time(), r["person"]))
+                viewer = c.execute("SELECT id FROM viewers WHERE person=?", (r["person"],)).fetchone()["id"]
+                c.execute("DELETE FROM sessions WHERE viewer=?", (viewer,))
+        except sqlite3.IntegrityError:
+            raise NameTaken from None
         return viewer
 
-    def check_login(self, name: str, password: str) -> int | None:
-        r = self.one("SELECT id, password FROM viewers WHERE name=?", name)
+    # ---- signing in -------------------------------------------------------------------------------------
+    def check_login(self, name: str, password: str) -> tuple[str, str] | None:
+        """What this name and password open: ("viewer", id), ("invite", temporary login), or None."""
+        r = self.one("SELECT 'viewer' kind, id ref, password FROM viewers WHERE name=?", name)
+        if r is None:
+            r = self.one("SELECT 'invite' kind, login ref, password FROM invites WHERE login=? AND expires > ?",
+                         name, time.time())
+            password = password.strip()         # it is copied out of an email
         ok = password_ok(password, r["password"] if r else NOBODY)
-        return r["id"] if r and ok else None
+        return (r["kind"], str(r["ref"])) if r and ok else None
+
+    def viewer_password_ok(self, viewer: int, password: str) -> bool:
+        r = self.one("SELECT password FROM viewers WHERE id=?", viewer)
+        return password_ok(password, r["password"] if r else NOBODY)
+
+    def start_step(self, kind: str, ref: str) -> str:
+        """Remember for a few minutes that a password was right, while the next page of the sign-in is open."""
+        token = secrets.token_urlsafe(32)
+        with self.tx() as c:
+            c.execute("DELETE FROM steps WHERE expires < ?", (time.time(),))
+            c.execute("INSERT INTO steps VALUES (?,?,?,?)", (digest(token), kind, ref, time.time() + STEP_S))
+        return token
+
+    def step(self, token: str | None, kind: str) -> str | None:
+        r = token and self.one("SELECT ref FROM steps WHERE hash=? AND kind=? AND expires > ?", digest(token), kind,
+                               time.time())
+        return r["ref"] if r else None
+
+    def end_step(self, token: str) -> None:
+        with self.tx() as c:
+            c.execute("DELETE FROM steps WHERE hash=?", (digest(token),))
 
     def sign_in(self, viewer: int) -> str:
         token = secrets.token_urlsafe(32)
@@ -157,24 +226,75 @@ class Store:
             c.execute("INSERT INTO sessions VALUES (?,?,?)", (digest(token), viewer, time.time() + SESSION_S))
         return token
 
-    def signed_in(self, token: str | None) -> str | None:
-        """The viewer's name, or None."""
-        r = token and self.one("""SELECT v.name FROM sessions s JOIN viewers v ON v.id=s.viewer
-                                  WHERE s.hash=? AND s.expires > ?""", digest(token), time.time())
-        return r["name"] if r else None
+    def signed_in(self, token: str | None) -> sqlite3.Row | None:
+        """The viewer (id, name, two_step), or None."""
+        return self.one("""SELECT v.id, v.name, v.totp IS NOT NULL two_step FROM sessions s JOIN viewers v ON v.id=s.viewer
+                           WHERE s.hash=? AND s.expires > ?""", digest(token), time.time()) if token else None
 
     def sign_out(self, token: str) -> None:
         with self.tx() as c:
             c.execute("DELETE FROM sessions WHERE hash=?", (digest(token),))
 
-    def sign_out_everywhere(self, name: str) -> int:
-        with self.tx() as c:
-            return c.execute("DELETE FROM sessions WHERE viewer=(SELECT id FROM viewers WHERE name=?)", (name,)).rowcount
+    # ---- two-step login ---------------------------------------------------------------------------------
+    def two_step(self, viewer: int) -> bool:
+        return self.one("SELECT 1 FROM viewers WHERE id=? AND totp IS NOT NULL", viewer) is not None
 
-    def remove_viewer(self, name: str) -> bool:
+    def new_totp(self, viewer: int) -> str:
+        """A new secret for the authenticator app. It counts only once a code made with it was typed in."""
+        secret = totp.new_secret()
         with self.tx() as c:
-            known = c.execute("DELETE FROM invites WHERE name=?", (name,)).rowcount
-            return c.execute("DELETE FROM viewers WHERE name=?", (name,)).rowcount + known > 0
+            c.execute("UPDATE viewers SET totp_new=? WHERE id=?", (secret, viewer))
+        return secret
+
+    def waiting_totp(self, viewer: int) -> str | None:
+        r = self.one("SELECT totp_new FROM viewers WHERE id=?", viewer)
+        return r and r["totp_new"]
+
+    def turn_on_totp(self, viewer: int, code: str, keep: str) -> list[str] | None:
+        """Turn two-step login on and sign out every device but this one (`keep`: its sign-in). Returns the recovery
+        codes, which are shown only now, or None when the code is wrong."""
+        secret = self.waiting_totp(viewer)
+        step = secret and totp.matches(secret, code)
+        if not step:
+            return None
+        codes = [f"{readable(5)}-{readable(5)}" for _ in range(RECOVERY_CODES)]
+        with self.tx() as c:
+            c.execute("UPDATE viewers SET totp=totp_new, totp_new=NULL, totp_last=? WHERE id=?", (step, viewer))
+            c.execute("DELETE FROM recovery WHERE viewer=?", (viewer,))
+            c.executemany("INSERT INTO recovery VALUES (?,?)", [(viewer, digest(x)) for x in codes])
+            c.execute("DELETE FROM sessions WHERE viewer=? AND hash != ?", (viewer, digest(keep)))
+        return codes
+
+    def code_ok(self, viewer: int, code: str) -> bool:
+        """A code from the app, or a recovery code. Each works once."""
+        r = self.one("SELECT totp FROM viewers WHERE id=?", viewer)
+        if not r or not r["totp"]:
+            return False
+        step = totp.matches(r["totp"], code)
+        with self.tx() as c:
+            if step:
+                return c.execute("UPDATE viewers SET totp_last=? WHERE id=? AND totp_last < ?", (step, viewer, step)).rowcount > 0
+            return c.execute("DELETE FROM recovery WHERE viewer=? AND hash=?",
+                             (viewer, digest(code.strip().lower()))).rowcount > 0
+
+    def turn_off_totp(self, viewer: int) -> None:
+        with self.tx() as c:
+            c.execute("UPDATE viewers SET totp=NULL, totp_new=NULL WHERE id=?", (viewer,))
+            c.execute("DELETE FROM recovery WHERE viewer=?", (viewer,))
+
+    # ---- for whoever runs the portal: viewers go by the name they were invited with -----------------------
+    def viewer(self, person: str) -> int | None:
+        r = self.one("SELECT id FROM viewers WHERE person=?", person)
+        return r and r["id"]
+
+    def sign_out_everywhere(self, person: str) -> int:
+        with self.tx() as c:
+            return c.execute("DELETE FROM sessions WHERE viewer=(SELECT id FROM viewers WHERE person=?)", (person,)).rowcount
+
+    def remove_viewer(self, person: str) -> bool:
+        with self.tx() as c:
+            known = c.execute("DELETE FROM invites WHERE person=?", (person,)).rowcount
+            return c.execute("DELETE FROM viewers WHERE person=?", (person,)).rowcount + known > 0
 
     # ---- visits -----------------------------------------------------------------------------------------
     def file(self, visit: str, kind: str) -> Path:

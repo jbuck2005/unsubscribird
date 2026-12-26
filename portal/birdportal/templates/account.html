@@ -1,0 +1,38 @@
+{% extends "_base.html" %}{% import "_brand.html" as brand %}
+{% block body %}
+<main class="door">
+  <img src="/shared/brand/mark-192.png" alt="">
+  <h1>{{ brand.wordmark(site) }}</h1>
+  {% if codes %}
+  <h2>Two-step login is on</h2>
+  <p>Keep these recovery codes somewhere safe, but not only on your phone. Each one signs you in once
+    if you lose your phone. They are shown only now.</p>
+  <ul class="codes">{% for c in codes %}<li>{{ c }}</li>{% endfor %}</ul>
+  <a class="go" href="/">I saved them. Show me the birds</a>
+  {% elif qr %}
+  <h2>Two-step login</h2>
+  <p>Scan this with an authenticator app, such as Google Authenticator, Aegis or 2FAS. On the same phone,
+    <a href="{{ link }}">open the app</a> or type the key in.</p>
+  <div class="qr">{{ qr|safe }}</div>
+  <p class="codes">{{ secret }}</p>
+  <form method="post" action="/account/two-step/on">
+    <label>The code the app shows <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required></label>
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    <button>Turn on</button>
+  </form>
+  <p class="hint"><a href="/account">Not now</a></p>
+  {% else %}
+  <h2>Two-step login is {{ "on" if on else "off" }}</h2>
+  <p>{% if on %}On a new device, you're asked for a code from your authenticator app after your password.
+    {% else %}Recommended. A new device then also needs a code from an app on your phone, so a stolen password isn't enough.
+    This device stays signed in.{% endif %}</p>
+  <form method="post" action="/account/two-step{{ "/off" if on }}">
+    <input type="hidden" name="username" value="{{ viewer }}" autocomplete="username">
+    <label>Your password <input type="password" name="password" autocomplete="current-password" maxlength="200" required></label>
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    <button>{{ "Turn off" if on else "Set it up" }}</button>
+  </form>
+  <a class="go plain" href="/">Show me the birds</a>
+  {% endif %}
+</main>
+{% endblock %}

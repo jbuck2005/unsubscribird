@@ -1,0 +1,16 @@
+{% extends "_base.html" %}{% import "_brand.html" as brand %}
+{% block body %}
+<main class="door">
+  <img src="/shared/brand/mark-192.png" alt="">
+  <h1>{{ brand.wordmark(site) }}</h1>
+  <p>Welcome, {{ person }}. Choose your own username and password. The temporary ones then stop working.</p>
+  <form method="post" action="/setup">
+    <label>New username <input name="name" value="{{ name }}" autocomplete="username" autocapitalize="none" minlength="3" maxlength="40" required></label>
+    <label>New password <input type="password" name="password" autocomplete="new-password" minlength="{{ least }}" maxlength="200" required></label>
+    <label>The same password again <input type="password" name="again" autocomplete="new-password" minlength="{{ least }}" maxlength="200" required></label>
+    <p class="hint">At least {{ least }} characters. A few words that don't belong together work well.</p>
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    <button>Save and sign in</button>
+  </form>
+</main>
+{% endblock %}
