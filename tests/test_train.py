@@ -1,5 +1,6 @@
 import json
 import time
+import zlib
 
 import numpy as np
 from fastapi.testclient import TestClient
@@ -10,7 +11,15 @@ from wbs.train import Trainer, build_dataset, metrics_from
 
 DIM = 32
 RNG = np.random.default_rng(1)
-CENTRES = {n: RNG.normal(size=DIM) for n in ("Blue Jay", "Black-capped Chickadee", "Empty", "Northern Cardinal")}
+RNG_START = RNG.bit_generator.state     # conftest puts RNG back here for every test, so no test depends on another
+
+
+def centre(name):
+    """The made-up look of a species: always the same for a name, whichever test files are loaded."""
+    return np.random.default_rng(zlib.crc32(name.encode())).normal(size=DIM)
+
+
+CENTRES = {n: centre(n) for n in ("Blue Jay", "Black-capped Chickadee", "Empty", "Northern Cardinal")}
 
 
 def unit(x):
@@ -22,7 +31,7 @@ class FakeEmbedder:
 
     def text_embeddings(self, species):
         names = [n for n, s, k in species if species_text(n, s, k)]
-        return names, unit(np.array([CENTRES.get(n, RNG.normal(size=DIM)) for n in names]))
+        return names, unit(np.array([CENTRES.get(n, centre(n)) for n in names]))
 
 
 def add_visit(trace, species, n_frames=3, label=True, noise=0.35):
@@ -159,7 +168,7 @@ def test_auto_retrain_skips_activates_and_keeps(tmp_path):
     time.sleep(0.01)
     for i in range(6):
         add_visit(f"zz{i:03d}", "Empty", noise=3.0)       # pure noise labelled Empty: candidate CV drops
-    worse = t.auto_retrain(min_new=5, tolerance=-1.0)       # tolerance < 0: candidate must beat active by 100 pts
+    worse = t.auto_retrain(min_new=5, tolerance=-1.01)      # must beat active by over 100 points: never possible
     assert worse["decision"] == "kept active"
     assert main.db.one("SELECT id FROM models WHERE active=1")["id"] == good
 

@@ -156,6 +156,14 @@ don't give either one's broker login to someone who shouldn't see the other feed
   or `t` then the number) and type what it shows. The visit keeps its main species (clip name, Last bird), each frame
   trains as what it shows, and the other species counts in Home Assistant's Today, the species gallery and the kids'
   page. A frame marked Empty just trains as Empty.
+* **Every bird in every frame.** Each animal the detector finds in a kept frame is named on its own, also when two share
+  a frame. A second species seen in two or more frames counts straight away, wherever a confirmed one does (Home
+  Assistant's Today, the kids' page, FeederWatch and eBird). One that is clear in a single frame is only suggested,
+  since one odd angle can look like another species. In Review both come filled in: the frames that show it are tagged,
+  or it is in **Also seen**. Check and confirm, or press the **+ species ×** chip to take it off. **Confirm all** leaves
+  these visits for a look, since frame tags become training data. Your label always wins. Only the frames kept per visit
+  are looked at, so a bird between them can still be missed. Visits recognised before this was added keep their result;
+  Review may still suggest a second species for the ones not labelled yet.
 * **Clips lose their dark start.** The camera wakes dark or washed out for about 1.5 s, so each clip is cut once, in
   place, right after download: a lossless stream copy from the first keyframe at or after `UNSUB_CLIP_SKIP_SECONDS`
   (default 2; the camera's keyframes are 2 s apart). Clips with no keyframe within 0.5 s after that, or that would
@@ -206,8 +214,9 @@ sticker for every bird found this year, and blanks for the ones on your species 
   `j`/`k` move, `z` zoom. More visits load as you scroll down; Confirm all leaves those out until they have been on
   screen. ↻ swaps a blurry frame. Check labels and Exclude clean up the training data.
   On To review, **Hide uncertain** leaves the visits to confirm together and **Only uncertain** the ones to look at
-  closely: no guess is sure enough (Settings: *Trust the model from*, *Trust LM Studio from*), the trained model and LM
-  Studio disagree, or someone marked it Wrong bird?. Confirm all only saves what the filter shows.
+  closely: no guess is sure enough (Settings: *Trust the model from*, *Trust LM Studio from*), there is a second
+  species to check, the trained model and LM Studio disagree, or someone marked it Wrong bird?. Confirm all only saves
+  what the filter shows.
   Disagree lists visits to review where the trained model and LM Studio name different things. Confirm all skips
   them (it would save LM Studio's answer unseen) until you confirm each one or change its card, and it warns about
   labelled cards with unsaved changes, which only Update saves.

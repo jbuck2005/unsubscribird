@@ -43,6 +43,16 @@ def parse_json(text: str) -> dict[str, Any] | None:
     return None
 
 
+def named(s: dict[str, Any]) -> str:
+    """What one answer about one frame says it shows."""
+    if s.get("bird_present") and s.get("species"):
+        return s["species"].strip()
+    if s.get("other_animal"):
+        return "Squirrel" if "squirrel" in s["other_animal"].lower() else (
+            "Chipmunk" if "chipmunk" in s["other_animal"].lower() else "Other animal")
+    return "Unknown bird" if s.get("bird_present") else "Empty"
+
+
 def consensus(suggestions: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Combine per-frame suggestions into one suggested label for the visit."""
     if not suggestions:
@@ -50,15 +60,7 @@ def consensus(suggestions: list[dict[str, Any]]) -> dict[str, Any] | None:
     weights: dict[str, float] = defaultdict(float)
     votes: Counter = Counter()
     for s in suggestions:
-        if s.get("bird_present") and s.get("species"):
-            name = s["species"].strip()
-        elif s.get("other_animal"):
-            name = "Squirrel" if "squirrel" in s["other_animal"].lower() else (
-                "Chipmunk" if "chipmunk" in s["other_animal"].lower() else "Other animal")
-        elif s.get("bird_present"):
-            name = "Unknown bird"
-        else:
-            name = "Empty"
+        name = named(s)
         votes[name] += 1
         weights[name] += float(s.get("confidence") or 0.5)
     # Anything seen in any frame beats "Empty" frames (the bird may have left mid-clip);

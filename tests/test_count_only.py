@@ -5,12 +5,12 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from test_mixed import mixed_visit
-from test_train import CENTRES, DIM, RNG, FakeEmbedder
+from test_train import CENTRES, FakeEmbedder, centre
 from wbs import main
 from wbs.train import build_dataset
 
 for _sp in ("Pine Siskin", "Common Redpoll"):
-    CENTRES.setdefault(_sp, RNG.normal(size=DIM))
+    CENTRES.setdefault(_sp, centre(_sp))
 
 
 def teardown_module():

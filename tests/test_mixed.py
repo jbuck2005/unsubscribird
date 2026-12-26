@@ -5,14 +5,14 @@ import time
 import numpy as np
 from fastapi.testclient import TestClient
 
-from test_train import CENTRES, DIM, RNG, FakeEmbedder, add_visit, unit
+from test_train import CENTRES, DIM, RNG, FakeEmbedder, add_visit, centre, unit
 from wbs import main
 from wbs.embed import EMBEDDER, to_blob
 from wbs.recognition import Recognizer
 from wbs.train import Trainer, build_dataset, visit_labels, visits_per_class
 from wbs.config import settings
 
-CENTRES.setdefault("Squirrel", RNG.normal(size=DIM))
+CENTRES.setdefault("Squirrel", centre("Squirrel"))
 
 
 def teardown_module():

@@ -13,6 +13,10 @@ from typing import Any, Iterator
 from . import feeders
 from .species import BIRDS, NON_BIRD
 
+# The other species in a visit, as a JSON list or NULL (visits v LEFT JOIN labels l): a person's once it is labelled,
+# until then the ones the station recognised.
+ALSO = "(CASE WHEN l.trace_id IS NULL THEN v.rec_also ELSE l.also END)"
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS visits (
     trace_id TEXT PRIMARY KEY,
@@ -115,6 +119,13 @@ class DB:
                 frame_id INTEGER PRIMARY KEY REFERENCES frames(id) ON DELETE CASCADE,
                 source TEXT NOT NULL, label TEXT, score REAL,
                 x1 REAL, y1 REAL, x2 REAL, y2 REAL, created REAL NOT NULL)""")
+            # Every animal the trained model named in a frame (birds.py). n=0 is the frame's main animal, whose box is in
+            # `detections` and whose features are in `embeddings`; n>=1 are others in the same frame, with their own
+            # box and crop features (data, one float32 vector).
+            c.execute("""CREATE TABLE IF NOT EXISTS frame_birds (
+                frame_id INTEGER NOT NULL REFERENCES frames(id) ON DELETE CASCADE, n INTEGER NOT NULL,
+                source TEXT, label TEXT, score REAL, x1 REAL, y1 REAL, x2 REAL, y2 REAL, data BLOB,
+                species TEXT, confidence REAL, model TEXT, PRIMARY KEY (frame_id, n))""")
             lcols = {r[1] for r in c.execute("PRAGMA table_info(labels)")}
             if "checked" not in lcols:   # 0.12: when a person last confirmed this label is right
                 c.execute("ALTER TABLE labels ADD COLUMN checked REAL")
@@ -143,6 +154,7 @@ class DB:
             vcols = {r[1] for r in c.execute("PRAGMA table_info(visits)")}
             for col, typ in (("rec_species", "TEXT"), ("rec_source", "TEXT"), ("rec_conf", "REAL"),
                              ("rec_guess", "TEXT"), ("rec_at", "REAL"),
+                             ("rec_also", "TEXT"),   # other species recognised in the visit (JSON list; birds.py)
                              ("activity", "REAL"), ("quiet", "INTEGER NOT NULL DEFAULT 0"),
                              ("excluded", "INTEGER NOT NULL DEFAULT 0"),
                              ("clip_cut", "REAL"),    # 0.15.1: seconds cut from the clip's start (NULL = not yet)

@@ -104,6 +104,18 @@ class Embedder:
             e = e / e.norm(dim=-1, keepdim=True)
             return e.numpy().astype(np.float32)
 
+    def embed_crops(self, img, boxes: list[tuple[int, int, int, int]]) -> np.ndarray:
+        """Features of just these crops, (len(boxes), dim), L2-normalised: the other animals in a frame. One at a
+        time, so a busy frame needs no more memory than any other."""
+        with self._lock:
+            self._load()
+            out = []
+            for box in boxes:
+                with self._torch.no_grad():
+                    e = self._model.encode_image(self._preprocess(img.crop(box)).unsqueeze(0)).float()
+                out.append((e / e.norm(dim=-1, keepdim=True)).numpy().astype(np.float32)[0])
+            return np.array(out)
+
     def text_embeddings(self, species: list[tuple[str, str, str]]) -> tuple[list[str], np.ndarray]:
         """species rows (name, scientific, kind) -> (names, (n, dim)); cached until the list changes."""
         key = tuple(species)
@@ -230,7 +242,7 @@ class EmbedWorker:
         from PIL import Image
         from .detect import square_crop_box
         img = Image.open(self.s.image_dir / f["path"]).convert("RGB")
-        crop = None
+        crop = det = None
         if self.detector is not None:
             det = self.detector.find(img, f["motion_box"] if "motion_box" in f.keys() else None)
             with self.db.tx() as c:
@@ -242,7 +254,16 @@ class EmbedWorker:
                               (f["id"], det["source"], det["label"], det["score"], *b, time.time()))
             if det:
                 crop = square_crop_box(det["box"], *img.size)
-        return self.embedder.embed_image(None, crop, img=img)
+        views = self.embedder.embed_image(None, crop, img=img)
+        others = (det or {}).get("others") or []
+        feats = self.embedder.embed_crops(img, [square_crop_box(o["box"], *img.size) for o in others]) if others else []
+        with self.db.tx() as c:
+            c.execute("DELETE FROM frame_birds WHERE frame_id=?", (f["id"],))
+            c.executemany("""INSERT INTO frame_birds(frame_id, n, source, label, score, x1, y1, x2, y2, data)
+                             VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                          [(f["id"], n, o["source"], o["label"], o["score"], *o["box"], to_blob(e))
+                           for n, (o, e) in enumerate(zip(others, feats), 1)])
+        return views
 
     def visit_views(self, trace_id: str) -> list[tuple[int, np.ndarray]]:
         rows = self.db.q("""SELECT e.* FROM embeddings e JOIN frames f ON f.id=e.frame_id

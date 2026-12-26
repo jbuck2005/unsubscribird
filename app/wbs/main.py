@@ -25,13 +25,13 @@ from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__, version_label
-from . import feeders
+from . import birds, feeders
 from . import feederwatch
 from . import patterns
 from . import frames as framelib
 from .collector import Collector
 from .config import OLD_NAMES_USED, settings
-from .db import DB
+from .db import ALSO, DB
 from .auth import COOKIE, MAX_AGE, OLD_COOKIE, Auth, RateLimit
 from .bakeoff import Bakeoff
 from .detect import Detector
@@ -308,9 +308,10 @@ def visit_disagrees(trace_id: str, index: dict[str, str]) -> bool:
 
 def visit_uncertain(trace_id: str, index: dict[str, str]) -> bool:
     """Worth a closer look before confirming (Review's "Uncertain" filter): the combined guess on the card is
-    uncertain or not in the species list, the model and LM Studio disagree, or someone marked it Wrong bird?."""
+    uncertain or not in the species list, there is a second species to check, the model and LM Studio disagree, or
+    someone marked it Wrong bird?."""
     d = recognizer.decide_visit(trace_id)[0]
-    return (d["source"] == "uncertain" or (d["species"] or "").strip().lower() not in index
+    return (d["source"] == "uncertain" or bool(d["also"] or d["maybe"]) or (d["species"] or "").strip().lower() not in index
             or visit_disagrees(trace_id, index)
             or db.one("SELECT 1 FROM visits WHERE trace_id=? AND flagged IS NOT NULL", trace_id) is not None)
 
@@ -376,15 +377,19 @@ def feeder_counts(rows) -> list[dict[str, Any]]:
 
 def review_json(v, index: dict[str, str]) -> dict[str, Any]:
     """visit_json plus "best": the combined guess Home Assistant would get now (model and LM Studio together,
-    see recognition.decide), worked out live for an unlabelled visit. When that is Uncertain, its likelier half."""
+    see recognition.decide), worked out live for an unlabelled visit. When that is Uncertain, its likelier half.
+    And "seen", when the frames show a second species: which one each frame shows, and the species besides best."""
     out = visit_json(v, index)
-    best = None
+    best = seen = None
     if not out["label"]:
         d = recognizer.decide_visit(v["trace_id"])[0]
         name = canonical(d["guess"] if d["source"] == "uncertain" else d["species"], index)
         if name:
             best = {"species": name, "source": d["source"], "confidence": d["confidence"]}
-    return {**out, "best": best}
+        others = [s for s in [*d["also"], *d["maybe"]] if s.lower() in index and s != name]
+        if best and others:
+            seen = birds.split(birds.evidence(db, v["trace_id"], recognizer.canonical), [name, *others], name)
+    return {**out, "best": best, "seen": seen}
 
 
 # ---- pages ----------------------------------------------------------------------
@@ -572,7 +577,7 @@ def api_public_day(day: str | None = None, species: str | None = None):
         raise HTTPException(400, "day must be YYYY-MM-DD")
     start = datetime(d.year, d.month, d.day).astimezone().timestamp()
     end = (datetime(d.year, d.month, d.day) + timedelta(days=1)).astimezone().timestamp()
-    rows = db.q(f"""SELECT v.*, COALESCE(l.species, v.rec_species) shown, l.also FROM visits v
+    rows = db.q(f"""SELECT v.*, COALESCE(l.species, v.rec_species) shown, {ALSO} also FROM visits v
                     LEFT JOIN labels l USING(trace_id)
                     WHERE v.ts >= ? AND v.ts < ? AND {public_where()}
                     ORDER BY v.ts""", start, end)
@@ -632,7 +637,7 @@ def api_public_collection(year: int | None = None, feeder: int | None = None):
     birds = {r["name"]: r for r in db.q("SELECT name, scientific, active FROM species WHERE kind='bird'")
              if r["name"] != "Unknown bird"}
     rows = db.q(f"""SELECT v.trace_id, v.ts, v.rec_conf, COALESCE(l.species, v.rec_species) shown, l.species labelled,
-                           l.also FROM visits v LEFT JOIN labels l USING(trace_id)
+                           {ALSO} also FROM visits v LEFT JOIN labels l USING(trace_id)
                     WHERE v.ts >= ? AND v.ts < ? AND {public_where()}{only} ORDER BY v.ts""", start, end, *only_args)
     found: dict[str, dict[str, Any]] = {}
     for r in rows:
@@ -706,7 +711,7 @@ def api_public_species_card(species: str, feeder: int | None = None):
     feeder_serial(feeder)      # 404 for one that doesn't exist
     only, only_args = feeder_filter(feeder)
     rows = db.q(f"""SELECT v.trace_id, v.ts, v.rec_conf, COALESCE(l.species, v.rec_species) shown, l.species labelled,
-                           l.count, l.also FROM visits v LEFT JOIN labels l USING(trace_id)
+                           l.count, {ALSO} also FROM visits v LEFT JOIN labels l USING(trace_id)
                     WHERE {public_where()}{only} ORDER BY v.ts""", *only_args)
     mine = [r for r in rows if r["shown"] == species or species in json.loads(r["also"] or "[]")]
     now = datetime.now()
@@ -793,7 +798,7 @@ def portrait_frames(species: str, year: int | None = None) -> list[Any]:
         args += [datetime(year, 1, 1).astimezone().timestamp(), datetime(year + 1, 1, 1).astimezone().timestamp()]
     visits = db.q(f"""SELECT v.trace_id, v.ts FROM visits v LEFT JOIN labels l USING(trace_id)
                       WHERE {public_where()} AND (COALESCE(l.species, v.rec_species) = ?
-                        OR EXISTS (SELECT 1 FROM json_each(COALESCE(l.also, '[]')) WHERE value = ?)){when}
+                        OR EXISTS (SELECT 1 FROM json_each(COALESCE({ALSO}, '[]')) WHERE value = ?)){when}
                       ORDER BY v.ts DESC LIMIT 60""", *args)
     out = []
     for v in visits:
@@ -810,7 +815,7 @@ def portrait_frame_ok(species: str, frame_id: int) -> bool:
     marked as another species."""
     f = db.one(f"""SELECT f.trace_id FROM frames f JOIN visits v USING(trace_id) LEFT JOIN labels l USING(trace_id)
                    WHERE f.id=? AND f.rejected=0 AND {public_where()} AND (COALESCE(l.species, v.rec_species) = ?
-                     OR EXISTS (SELECT 1 FROM json_each(COALESCE(l.also, '[]')) WHERE value = ?))""",
+                     OR EXISTS (SELECT 1 FROM json_each(COALESCE({ALSO}, '[]')) WHERE value = ?))""",
                frame_id, species, species)
     return bool(f) and frame_id not in recognizer.species_frames(f["trace_id"], species)[1]
 
@@ -1378,7 +1383,7 @@ def api_gallery(day: str | None = None, species: str | None = None, feeder: int 
         raise HTTPException(400, "day must be YYYY-MM-DD")
     start = datetime(d.year, d.month, d.day).astimezone().timestamp()
     end = (datetime(d.year, d.month, d.day) + timedelta(days=1)).astimezone().timestamp()
-    rows = db.q("""SELECT v.*, COALESCE(l.species, v.rec_species) shown, l.species confirmed, l.also
+    rows = db.q(f"""SELECT v.*, COALESCE(l.species, v.rec_species) shown, l.species confirmed, {ALSO} also
                    FROM visits v LEFT JOIN labels l USING(trace_id)
                    WHERE v.ts >= ? AND v.ts < ? AND COALESCE(l.species, v.rec_species) IS NOT NULL
                    ORDER BY v.ts DESC""", start, end)
