@@ -5,6 +5,13 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-26: Portal invites by email and two-step login
+- Invites are now a temporary username and password sent by email. The viewer has to swap both for their own at the first sign-in.
+- A separate short-lived container sends the email, so the portal itself still has no internet access.
+- Added optional two-step login (TOTP) with recovery codes.
+- 369 tests pass, and the real containers passed the extended workflow with the firewall blocking. Not tried yet with a real mail provider or authenticator app.
+- Next: merged into edge (#95). Update the portal on the server, set up the mailbox and send myself the first invite.
+
 ## 2026-12-26: Set up the portal on a rented server
 - Wrote the setup process for the portal's two containers behind an existing web server. Not run on a server yet.
 - Found that the update command in `portal/README.md` failed, because `docker compose up` needs a value after `--pull`. Fixed in edge (#94).
