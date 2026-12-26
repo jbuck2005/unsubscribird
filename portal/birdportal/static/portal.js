@@ -118,4 +118,8 @@ $("tab-days").onclick = () => { tab = "days"; load(view.day); };
 $("tab-birds").onclick = showBirds;
 // New visits appear by themselves on the newest day, unless a clip is open.
 setInterval(() => { if (at < 0 && tab === "days" && !view.after && !document.hidden) load(); }, 60000);
-load();
+// From the collection book: #day=2026-01-31&species=Blue+Jay
+const from_book = new URLSearchParams(location.hash.slice(1));
+if (location.hash) history.replaceState(null, "", "/");
+species = from_book.get("species");
+load(from_book.get("day"));

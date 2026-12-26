@@ -40,6 +40,7 @@ MAX_PHOTO = 5_000_000
 USERNAME = re.compile(r"[\w.@ -]{3,40}")
 EASY = {"password", "passwort", "motdepasse", "qwerty", "azerty", "letmein", "welcome", "123456789", "12345678", "123456",
         "1234", "abcdef", "abc123", "iloveyou", "birds", "bird", "feeder"}
+PAGES = {"/", "/collection"}    # where somebody without a sign-in is sent to it, and a visit renews one
 OPEN = {"/login", "/setup", "/code", "/healthz", "/robots.txt"}
 TIDY_EVERY_S = 3600
 HEADERS = {
@@ -114,12 +115,12 @@ async def guard(request: Request, call_next):
     elif path not in OPEN and not path.startswith(("/static/", "/shared/")):
         request.state.viewer = await run_in_threadpool(store.signed_in, request.cookies.get(COOKIE))
         if not request.state.viewer:
-            if path == "/":
+            if path in PAGES:
                 return RedirectResponse("/login", 303, HEADERS)
             return JSONResponse({"detail": "sign in first"}, 401, HEADERS)
     r = await call_next(request)
     r.headers.update(HEADERS)
-    if path == "/" and await run_in_threadpool(store.renew, request.cookies[COOKIE]):
+    if path in PAGES and await run_in_threadpool(store.renew, request.cookies[COOKIE]):
         r.set_cookie(COOKIE, request.cookies[COOKIE], max_age=SESSION_S, **SAFE)
     if path.startswith("/media/"):
         r.headers["Cache-Control"] = "private, max-age=600"      # short: a removed visit should be gone everywhere
@@ -434,7 +435,13 @@ def logout(request: Request):
 # ---- what viewers see ---------------------------------------------------------------------------------------
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
-    return page(request, "home.html", viewer=request.state.viewer["name"], admin=request.state.viewer["admin"])
+    return page(request, "home.html", viewer=request.state.viewer["name"], admin=request.state.viewer["admin"],
+                book=store.book()[0] is not None)
+
+
+@app.get("/collection", response_class=HTMLResponse)
+def collection(request: Request):
+    return page(request, "collection.html")
 
 
 def visit_id(visit: str) -> str:
@@ -486,6 +493,28 @@ def media(visit: Visit, kind: str):
     return FileResponse(store.file(visit, kind), media_type=KINDS[kind])
 
 
+@app.get("/api/book")
+def book():
+    """The collection book: a page per year, and per feeder when there are several. `day` is the first day in that
+    year on which this portal has a visit of the bird, or None."""
+    days: dict[tuple, str] = {}
+    for r in store.all("SELECT day, species, also, feeder FROM visits ORDER BY ts DESC"):
+        for species in (r["species"], *json.loads(r["also"])):
+            for feeder in (None, r["feeder"]):
+                days[r["day"][:4], feeder, species] = r["day"]
+    return {"pages": [{"year": p["year"], "feeder": p["feeder"], "to_find": p["to_find"], "found": [
+        {"species": b["species"], "first": b["first"], "visits": b["visits"],
+         "picture": f"/media/book/{b['picture']}.jpg" if b["picture"] else None,
+         "day": days.get((str(p["year"]), p["feeder"], b["species"]))} for b in p["found"]]} for p in store.book()[1]]}
+
+
+@app.get("/media/book/{picture}.jpg")
+def book_picture(picture: str):
+    if not VISIT_ID.fullmatch(picture) or picture not in store.book_pictures() or not store.picture(picture).exists():
+        raise HTTPException(404)
+    return FileResponse(store.picture(picture), media_type="image/jpeg")
+
+
 class Note(BaseModel):
     note: str = Field("", max_length=200)
 
@@ -510,6 +539,7 @@ def remove(request: Request, visit: Visit):
         raise HTTPException(429, "too many at once, try again later")
     store.drop_visit(visit, for_good=True)
     store.feedback(visit, "remove")
+    store.unbook(visit)
     return {"ok": True}
 
 
@@ -529,7 +559,9 @@ class VisitIn(BaseModel):
 @app.get("/api/station/hello")
 def hello():
     """Which portal this is (a new database gets another id, and the station then sends everything again)."""
-    return {"portal": store.meta("portal_id"), "max_clip": settings.max_clip, "keep_days": settings.keep_days}
+    return {"portal": store.meta("portal_id"), "max_clip": settings.max_clip, "keep_days": settings.keep_days,
+            "book": {"digest": store.book()[0], "missing": store.missing_pictures()},
+            "book_from": float(store.meta("book_from") or 0)}     # visits before it stay out: everything was erased then
 
 
 @app.put("/api/station/visits/{visit}/{kind}")
@@ -539,13 +571,17 @@ async def upload(request: Request, visit: Visit, kind: str):
         raise HTTPException(404)
     if await run_in_threadpool(store.is_gone, visit):
         raise HTTPException(410, "removed here")
+    return await receive(request, store.file(visit, kind), kind)
+
+
+async def receive(request: Request, path: Path, kind: str) -> dict:
+    """Store an upload as `path`, once all of it is there and looks like its kind."""
     limit = settings.max_clip if kind == "mp4" else MAX_PHOTO
     if int(request.headers.get("content-length") or 0) > limit:
         raise HTTPException(413, "too big")
     if not await run_in_threadpool(store.has_room):
         raise HTTPException(507, "the disk is almost full")
-    path = store.file(visit, kind)
-    tmp = path.with_name(f"{visit}.{secrets.token_hex(4)}.part")
+    tmp = path.with_name(f"{path.stem}.{secrets.token_hex(4)}.part")
     size, head = 0, b""
     try:
         with open(tmp, "wb") as fh:
@@ -576,6 +612,40 @@ def put_visit(visit: Visit, body: VisitIn):
 def delete_visit(visit: Visit):
     store.drop_visit(visit, for_good=False)
     return {"ok": True}
+
+
+class BirdIn(BaseModel):
+    species: Text
+    first: str = Field(pattern=r"^\d{4}-\d\d-\d\d$")
+    visits: int = Field(ge=1)
+    picture: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")
+    visit: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")       # the one in the picture, if it was sent here
+
+
+class PageIn(BaseModel):
+    year: int = Field(ge=2000, le=2100)
+    feeder: Text | None = None
+    found: list[BirdIn] = Field(max_length=2000)
+    to_find: list[Text] = Field(max_length=2000)
+
+
+class BookIn(BaseModel):
+    digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    pages: list[PageIn] = Field(max_length=500)
+
+
+@app.put("/api/station/book")
+def put_book(body: BookIn):
+    """The whole collection book, in place of the one before. Answers which of its pictures aren't here yet."""
+    store.put_book(body.digest, [p.model_dump() for p in body.pages])
+    return {"missing": store.missing_pictures()}
+
+
+@app.put("/api/station/book/{picture}")
+async def put_book_picture(request: Request, picture: str):
+    if not VISIT_ID.fullmatch(picture) or picture not in await run_in_threadpool(store.book_pictures):
+        raise HTTPException(404, "not in the book")
+    return await receive(request, store.picture(picture), "jpg")
 
 
 @app.get("/api/station/feedback")

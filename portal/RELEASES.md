@@ -16,8 +16,9 @@ first viewer.
 **What it does**
 
 - **The birds of each day**, with pictures and clips, made for phones, and a list of all birds so far.
+- **The collection book**, as on the station: a sticker for every bird found, and blanks for the ones still to find.
 - **Private by design.** Every page, picture and clip needs a login. The station only makes outgoing connections, and
-  sends named bird visits without camera details. Clips go without sound unless you turn it on.
+  sends named bird visits and the collection book, without camera details. Clips go without sound unless you turn it on.
 - **Invitations from the site.** An admin invites people from the People page, and each viewer chooses their own username
   and password. Two-step login is there for everybody, and admins have to use it.
 - **Viewers can help.** "Wrong bird?" sends a visit back to the station's Review page, and Remove deletes one from the

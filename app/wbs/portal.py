@@ -6,6 +6,9 @@ The station always makes the connection; the portal has no way in here. What goe
 and the clip, under a random id. The picture is re-saved and the clip copied without its metadata, and without sound unless UNSUB_PORTAL_SOUND is
 on: people talk near feeders. Camera ids, serial numbers and Vicohome's guesses stay here.
 
+The collection book goes too: each bird's first day, its number of visits and one picture, for this year and earlier
+ones, so also of visits from before the portal was there. A visit removed on the portal doesn't count in it.
+
 A corrected bird or a longer clip is sent again, and a visit that is excluded or relabelled Empty is taken off the
 portal. In return the station collects "Wrong bird?" (it goes to Review's Flagged queue) and which visits were removed.
 """
@@ -16,6 +19,7 @@ import hashlib
 import io
 import json
 import logging
+import re
 import secrets
 import subprocess
 import tempfile
@@ -38,6 +42,7 @@ MAX_WAIT_S = 900             # between tries while the portal can't be reached
 BATCH = 20                   # visits per pass, so feedback is collected in between
 FIRST_DAYS = 30              # how far back a new portal is filled
 PHOTO_EDGE = 1280
+FITS = re.compile(r"[^\x00-\x1f<>]{1,80}")      # the names a portal takes
 HOME = ("localhost", "127.0.0.1", "::1")
 
 
@@ -46,8 +51,13 @@ class Unreachable(Exception):
 
 
 class Portal:
-    def __init__(self, settings, db, best_frame: Callable, where: Callable[[], str]) -> None:
+    def __init__(self, settings, db, best_frame: Callable, where: Callable[[], str], pages: Callable,
+                 portrait: Callable) -> None:
         self.s, self.db, self.best_frame, self.where = settings, db, best_frame, where
+        self.pages, self.portrait = pages, portrait
+        self.drawn: dict[tuple, str] = {}        # (visit, species, frame): the name of its picture in the book
+        self.undrawn: set[str] = set()
+        self.refused: set[str] = set()           # books and pictures the portal won't take
         self.stop = threading.Event()
         self.http = requests.Session()
         self.max_clip = 0
@@ -91,6 +101,8 @@ class Portal:
             c.execute("DELETE FROM portal_visits WHERE portal != ? AND state != 'removed'", (portal,))
             c.execute("UPDATE portal_visits SET portal=? WHERE portal != ?", (portal, portal))
         self.portal = portal
+        about = r.json()
+        self.book, self.book_from = about.get("book"), about.get("book_from") or 0     # no book: an older portal
 
     # ---- what should be there ---------------------------------------------------------------------------
     def wanted(self, now: float | None = None) -> dict[str, dict[str, Any]]:
@@ -115,9 +127,9 @@ class Portal:
                                   "digest": hashlib.sha256(json.dumps(mark).encode()).hexdigest()}
         return out
 
-    def photo(self, path: Path) -> bytes:
+    def photo(self, src: Path | io.BytesIO) -> bytes:
         from PIL import Image
-        with Image.open(path) as img:
+        with Image.open(src) as img:
             img = img.convert("RGB")
             img.thumbnail((PHOTO_EDGE, PHOTO_EDGE))
             out = io.BytesIO()
@@ -170,6 +182,69 @@ class Portal:
             c.execute("UPDATE portal_visits SET digest=?, state=? WHERE trace_id=?", (w["digest"], state, trace))
         return state
 
+    def make_book(self) -> tuple[list[dict[str, Any]], dict[str, tuple[str, str]]]:
+        """The collection book as the portal takes it, and which visit and species each of its pictures shows."""
+        known = {r["trace_id"]: r for r in self.db.q("SELECT * FROM portal_visits")}
+        pages, pictures, drawn = [], {}, {}
+        for p in self.pages(self.book_from, {t for t, r in known.items() if r["state"] == "removed"}):
+            if p["feeder"] and not FITS.fullmatch(p["feeder"]):
+                continue
+            found = []
+            for b in p["found"]:
+                if not FITS.fullmatch(b["species"]):
+                    continue
+                trace = b["trace"]
+                frame = self.best_frame(trace, b["species"])
+                key = (trace, b["species"], frame and frame["id"])
+                name = self.drawn.get(key)
+                if not name and (jpeg := self.draw(trace, b["species"])):
+                    name = hashlib.sha256(jpeg).hexdigest()[:32]
+                if name:
+                    drawn[key], pictures[name] = name, (trace, b["species"])
+                sent = known.get(trace)
+                found.append({"species": b["species"], "first": datetime.fromtimestamp(b["first"]).strftime("%Y-%m-%d"),
+                              "visits": b["visits"], "picture": name,
+                              "visit": sent["id"] if sent and sent["state"] == "sent" else None})
+            pages.append({"year": p["year"], "feeder": p["feeder"], "found": found,
+                          "to_find": [n for n in p["to_find"] if FITS.fullmatch(n)]})
+        self.drawn = drawn
+        return pages, pictures
+
+    def draw(self, trace: str, species: str) -> bytes | None:
+        try:
+            return self.portrait(trace, species)
+        except (OSError, ValueError) as err:
+            if trace not in self.undrawn:        # tried again each time, said once
+                self.undrawn.add(trace)
+                LOG.warning("Visit %s: no picture for the collection book: %s", trace, type(err).__name__)
+            return None
+
+    def send_book(self) -> None:
+        """Bring the portal's collection book up to date: the pages when they changed, then the pictures it lacks."""
+        if not isinstance(self.book, dict):
+            return
+        pages, pictures = self.make_book()
+        digest = hashlib.sha256(json.dumps(pages).encode()).hexdigest()
+        if digest in self.refused:
+            return
+        missing = self.book.get("missing") or []
+        if self.book.get("digest") != digest:
+            r = self.call("PUT", "book", (200, 413, 422), json={"digest": digest, "pages": pages})
+            if r.status_code != 200:
+                self.refused.add(digest)
+                LOG.warning("The portal refused the collection book (HTTP %d); not tried again unless it changes", r.status_code)
+                return
+            missing = self.answer(r, "missing")
+        for name in missing:
+            if self.stop.is_set():
+                return
+            if name in pictures and name not in self.refused and (jpeg := self.draw(*pictures[name])):
+                # 404: the visit was removed there in the meantime
+                code = self.call("PUT", f"book/{name}", (200, 404, 413, 415), "image/jpeg",
+                                 data=io.BytesIO(self.photo(io.BytesIO(jpeg)))).status_code
+                if code in (413, 415):
+                    self.refused.add(name)
+
     def collect(self) -> None:
         """What viewers said. "Wrong bird?" flags the visit for Review; a removed one is never sent again."""
         items = self.answer(self.call("GET", "feedback"), "feedback")
@@ -204,6 +279,8 @@ class Portal:
                 return False
             self.stats.update(state="sending", waiting=len(due) - i)
             self.send(trace, wanted[trace])
+        if len(due) <= BATCH:
+            self.send_book()
         self.stats.update(state="connected", waiting=max(0, len(due) - BATCH),
                           sent=self.db.one("SELECT COUNT(*) n FROM portal_visits WHERE state='sent'")["n"])
         return len(due) > BATCH

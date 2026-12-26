@@ -62,7 +62,7 @@ trainer = Trainer(db, embed_worker, settings.data_dir / "models")
 recognizer = Recognizer(settings, db, collector.publish, canonical=lambda n: canonical(n, species_index()))
 retention = Retention(settings, db)
 triage = Triage(settings, db)
-portal = Portal(settings, db, recognizer.best_frame, lambda: public_where())
+portal = Portal(settings, db, recognizer.best_frame, lambda: public_where(), lambda *a: collection_pages(*a), recognizer.portrait)
 weather = patterns.WeatherSampler(settings, db, settings.ha_api_url, settings.ha_token)
 bakeoff = Bakeoff(db, prelabeler.lm, prelabeler, settings.image_dir, lambda n: canonical(n, species_index()))
 if settings.ha_publish:
@@ -774,38 +774,65 @@ def public_collection(year: int | None, feeder: int | None) -> dict[str, Any]:
     year = year or datetime.now().year
     if not 2000 <= year <= 2100:
         raise HTTPException(400, "bad year")
-    start, end = datetime(year, 1, 1).astimezone().timestamp(), datetime(year + 1, 1, 1).astimezone().timestamp()
     feeder_serial(feeder)      # 404 for one that doesn't exist
+    found, to_find = collect_species(year, feeder)
+    first_ts = db.one("SELECT MIN(ts) t FROM visits")["t"]
+    return {"year": year, "first_year": datetime.fromtimestamp(first_ts).year if first_ts else year,
+            "feeders": [{"id": f["id"], "name": f["name"]} for f in feeders.several(db)],
+            "found": [{"species": b["species"], "first": b["first"], "visits": b["visits"], "chosen": b["pick"] is not None,
+                       "portrait": portrait_url(b["trace"], b["species"], b["pick"])} for b in found],
+            "to_find": to_find}
+
+
+def collection_pages(since: float, without: set[str]) -> list[dict[str, Any]]:
+    """The whole collection book for the viewing portal (portal.py): a page per year, and per feeder when there are
+    several. Only visits after `since`, and none of `without` (trace ids)."""
+    from datetime import datetime
+    first = db.one(f"""SELECT MIN(v.ts) t FROM visits v LEFT JOIN labels l USING(trace_id)
+                       WHERE v.ts >= ? AND {public_where()}""", since)["t"]
+    now = datetime.now().year
+    pages = []
+    for year in range(max(now - 9, datetime.fromtimestamp(first).year if first else now), now + 1):
+        for f in [None, *feeders.several(db)]:
+            found, to_find = collect_species(year, f and f["id"], since, without)
+            pages.append({"year": year, "feeder": f and f["name"], "found": found, "to_find": to_find})
+    return pages
+
+
+def collect_species(year: int, feeder: int | None, since: float = 0,
+                    without: set[str] | frozenset[str] = frozenset()) -> tuple[list[dict[str, Any]], list[str]]:
+    """The bird species found in `year`, in the order first seen, and the names still to find. `trace` is the visit
+    with the best portrait, `pick` the frame when a person chose it."""
+    from datetime import datetime
+    start, end = datetime(year, 1, 1).astimezone().timestamp(), datetime(year + 1, 1, 1).astimezone().timestamp()
     only, only_args = feeder_filter(feeder)
     birds = {r["name"]: r for r in db.q("SELECT name, scientific, active FROM species WHERE kind='bird'")
              if r["name"] != "Unknown bird"}
     rows = db.q(f"""SELECT v.trace_id, v.ts, v.rec_conf, COALESCE(l.species, v.rec_species) shown, l.species labelled,
                            {ALSO} also FROM visits v LEFT JOIN labels l USING(trace_id)
-                    WHERE v.ts >= ? AND v.ts < ? AND {public_where()}{only} ORDER BY v.ts""", start, end, *only_args)
+                    WHERE v.ts >= ? AND v.ts < ? AND {public_where()}{only} ORDER BY v.ts""", max(start, since), end, *only_args)
     found: dict[str, dict[str, Any]] = {}
     for r in rows:
+        if r["trace_id"] in without:
+            continue
         for sp in [r["shown"], *[s for s in json.loads(r["also"] or "[]") if s != r["shown"]]]:
             if sp not in birds:
                 continue
             # The portrait: a visit that is mainly this bird (an Also seen one may not show it best); then one you
             # labelled; then the surest; then the latest.
             rank = (sp == r["shown"], r["labelled"] is not None, r["rec_conf"] or 0, r["ts"])
-            it = found.setdefault(sp, {"species": sp, "first": r["ts"], "visits": 0, "rank": None})
+            it = found.setdefault(sp, {"species": sp, "first": r["ts"], "visits": 0, "rank": None, "pick": None})
             it["visits"] += 1
             it.setdefault("traces", set()).add(r["trace_id"])
             if it["rank"] is None or rank > it["rank"]:
-                it.update(rank=rank, portrait=portrait_url(r["trace_id"], sp))
+                it.update(rank=rank, trace=r["trace_id"])
     for sp, it in found.items():   # a picture a person chose wins, when its visit counts for this year
         chosen = recognizer.chosen_frame(sp)
-        it["chosen"] = bool(chosen and chosen["trace_id"] in it["traces"])
-        if it["chosen"]:
-            it["portrait"] = portrait_url(chosen["trace_id"], sp, chosen["id"])
-    first_ts = db.one("SELECT MIN(ts) t FROM visits")["t"]
-    return {"year": year, "first_year": datetime.fromtimestamp(first_ts).year if first_ts else year,
-            "feeders": [{"id": f["id"], "name": f["name"]} for f in feeders.several(db)],
-            "found": sorted(({k: v for k, v in it.items() if k not in ("rank", "traces")} for it in found.values()),
-                            key=lambda x: x["first"]),
-            "to_find": sorted(n for n, r in birds.items() if r["active"] and n not in found)}
+        if chosen and chosen["trace_id"] in it["traces"]:
+            it.update(trace=chosen["trace_id"], pick=chosen["id"])
+    return (sorted(({k: v for k, v in it.items() if k not in ("rank", "traces")} for it in found.values()),
+                   key=lambda x: x["first"]),
+            sorted(n for n, r in birds.items() if r["active"] and n not in found))
 
 
 @app.get("/api/public/species")

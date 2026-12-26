@@ -7,7 +7,7 @@
   signout "Name"       sign Name out on every device
   no-two-step "Name"   turn Name's two-step login off, for a lost phone without recovery codes
   remove "Name"        remove Name's login
-  erase --yes          delete every visit, picture and clip
+  erase --yes          delete every visit, picture and clip, and start the collection book again
   backup > file        the logins and the station's key as a file (use exec -T). Keep it private
   restore --yes < file put a backup in place of everything here (use exec -T); the station then sends its visits again
   version              which version of the portal this is
