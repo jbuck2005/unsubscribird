@@ -1,0 +1,15 @@
+{% extends "_base.html" %}{% import "_brand.html" as brand %}
+{% block body %}
+<main class="door">
+  <img src="/shared/brand/mark-192.png" alt="">
+  <h1>{{ brand.wordmark(site) }}</h1>
+  <h2>Invitation for {{ person }}</h2>
+  <p>Send this so that only {{ person }} can read it: whoever opens the link first can use it. It is shown only now.</p>
+  <textarea id="text" rows="14" readonly aria-label="The invitation">{{ text }}</textarea>
+  <a class="go" href="{{ mailto }}">Open in my email app</a>
+  <button id="share" class="go plain" hidden>Share another way</button>
+  <button id="copy" class="go plain">Copy</button>
+  <a class="go plain" href="/people">Done</a>
+</main>
+<script src="/static/invitation.js"></script>
+{% endblock %}

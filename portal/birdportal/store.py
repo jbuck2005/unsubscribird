@@ -27,7 +27,7 @@ from . import totp
 DAY = 86400
 INVITE_S = 7 * DAY
 STEP_S = 15 * 60               # to choose a username and password, or to type a code
-SESSION_S = 365 * DAY
+SESSION_S = 90 * DAY           # since the last visit: each one starts it again
 MIN_PASSWORD = 12
 MAX_PASSWORD = 200
 RECOVERY_CODES = 8
@@ -35,6 +35,8 @@ READABLE = "abcdefghjkmnpqrstuvwxyz23456789"     # no 0/o or 1/l/i: people type 
 MIN_FREE_BYTES = 1_000_000_000      # stop taking uploads when the disk has less than this left
 VISIT_ID = re.compile(r"[0-9a-f]{32}")
 KINDS = {"jpg": "image/jpeg", "mp4": "video/mp4"}
+
+CHECKS = threading.BoundedSemaphore(2)   # each password check takes 32 MB for a moment
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -51,17 +53,25 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS feedback (
     id INTEGER PRIMARY KEY, visit TEXT NOT NULL, kind TEXT NOT NULL, note TEXT NOT NULL, created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS steps (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, ref TEXT NOT NULL, expires REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS tries (id INTEGER PRIMARY KEY, who TEXT NOT NULL, at REAL NOT NULL);     -- for the limits
+CREATE INDEX IF NOT EXISTS tries_who ON tries(who);
 CREATE TABLE IF NOT EXISTS recovery (
     viewer INTEGER NOT NULL REFERENCES viewers(id) ON DELETE CASCADE, hash TEXT NOT NULL);
 """
 # name is the username the viewer chose; person is what whoever runs the portal called them in the invite.
-VIEWER_COLUMNS = {"person": "TEXT COLLATE NOCASE", "totp": "TEXT", "totp_new": "TEXT", "totp_last": "INTEGER NOT NULL DEFAULT 0"}
+VIEWER_COLUMNS = {"person": "TEXT COLLATE NOCASE", "totp": "TEXT", "totp_new": "TEXT", "totp_last": "INTEGER NOT NULL DEFAULT 0",
+                  "admin": "INTEGER NOT NULL DEFAULT 0"}
 INVITES = """CREATE TABLE IF NOT EXISTS invites (
-    login TEXT PRIMARY KEY COLLATE NOCASE, person TEXT NOT NULL COLLATE NOCASE, password TEXT NOT NULL, expires REAL NOT NULL)"""
+    login TEXT PRIMARY KEY COLLATE NOCASE, person TEXT NOT NULL COLLATE NOCASE, password TEXT NOT NULL, expires REAL NOT NULL,
+    admin INTEGER NOT NULL DEFAULT 0)"""
 
 
 class NameTaken(Exception):
     pass
+
+
+class Busy(Exception):
+    """Too many passwords to check at once."""
 
 
 def readable(n: int) -> str:
@@ -74,7 +84,12 @@ def digest(secret: str) -> str:
 
 def hash_password(password: str, salt: bytes | None = None) -> str:
     salt = salt or secrets.token_bytes(16)
-    key = hashlib.scrypt(password.encode(), salt=salt, n=2**15, r=8, p=1, maxmem=64 * 1024 * 1024)
+    if not CHECKS.acquire(timeout=5):
+        raise Busy
+    try:
+        key = hashlib.scrypt(password.encode(), salt=salt, n=2**15, r=8, p=1, maxmem=64 * 1024 * 1024)
+    finally:
+        CHECKS.release()
     return f"{salt.hex()}${key.hex()}"
 
 
@@ -103,6 +118,8 @@ class Store:
             if "hash" in {r["name"] for r in c.execute("PRAGMA table_info(invites)")}:
                 c.execute("DROP TABLE invites")          # invite links, from before invites were a temporary login
             c.execute(INVITES)
+            if "admin" not in {r["name"] for r in c.execute("PRAGMA table_info(invites)")}:
+                c.execute("ALTER TABLE invites ADD COLUMN admin INTEGER NOT NULL DEFAULT 0")
             c.execute("INSERT OR IGNORE INTO meta VALUES ('portal_id', ?)", (secrets.token_hex(16),))
         os.chmod(self.path, 0o600)
 
@@ -136,6 +153,29 @@ class Store:
         r = self.one("SELECT value FROM meta WHERE key=?", key)
         return r and r["value"]
 
+    # ---- limits -----------------------------------------------------------------------------------------
+    # Kept here, so that a restart doesn't forget them. Who it was (an address, a name) is only kept as a hash.
+    def _who(self, what: str, who: str) -> str:
+        return digest(f"{self.meta('portal_id')} {what} {who}")
+
+    def full(self, what: str, who: str, limit: int, window: float) -> bool:
+        return self.one("SELECT COUNT(*) n FROM tries WHERE who=? AND at > ?", self._who(what, who),
+                        time.time() - window)["n"] >= limit
+
+    def take(self, what: str, who: str, limit: int, window: float) -> int | None:
+        """Count a try before it is made, so that many at the same moment can't pass together. None: the limit is
+        reached. Returns what `give_back` needs when the try turns out fine."""
+        who, now = self._who(what, who), time.time()
+        with self.tx() as c:
+            c.execute("DELETE FROM tries WHERE at < ?", (now - DAY,))        # also takes the write lock
+            if c.execute("SELECT COUNT(*) n FROM tries WHERE who=? AND at > ?", (who, now - window)).fetchone()["n"] >= limit:
+                return None
+            return c.execute("INSERT INTO tries(who, at) VALUES (?,?)", (who, now)).lastrowid
+
+    def give_back(self, *tries: int) -> None:
+        with self.tx() as c:
+            c.executemany("DELETE FROM tries WHERE id=?", [(t,) for t in tries])
+
     # ---- the station's key ------------------------------------------------------------------------------
     def new_station_key(self) -> str:
         """A new key for the home station. The one before it stops working at once."""
@@ -148,20 +188,21 @@ class Store:
         return hmac.compare_digest(digest(key), self.meta("station_key") or "none")
 
     # ---- invites ----------------------------------------------------------------------------------------
-    def invite(self, person: str, now: float | None = None) -> tuple[str, str]:
+    def invite(self, person: str, now: float | None = None, admin: bool = False) -> tuple[str, str]:
         """A temporary login and password for `person`, who swaps both for their own when they first sign in.
         For somebody who has a login already, it is the way to a new password."""
         login = "guest-" + readable(6)
         password = "-".join(readable(4) for _ in range(4))
+        stored = hash_password(password)
         with self.tx() as c:
             c.execute("DELETE FROM invites WHERE person=? OR expires < ?", (person, now or time.time()))
-            c.execute("INSERT INTO invites VALUES (?,?,?,?)",
-                      (login, person, hash_password(password), (now or time.time()) + INVITE_S))
+            c.execute("INSERT INTO invites VALUES (?,?,?,?,?)",
+                      (login, person, stored, (now or time.time()) + INVITE_S, admin))
         return login, password
 
-    def withdraw(self, login: str) -> None:
+    def withdraw(self, person: str) -> None:
         with self.tx() as c:
-            c.execute("DELETE FROM invites WHERE login=?", (login,))
+            c.execute("DELETE FROM invites WHERE person=?", (person,))
 
     def invited(self, login: str) -> sqlite3.Row | None:
         """The open invite with this temporary login: who it is for, and the username they have if they had one."""
@@ -174,13 +215,14 @@ class Store:
         stored = hash_password(password)
         try:
             with self.tx() as c:
-                r = c.execute("DELETE FROM invites WHERE login=? AND expires > ? RETURNING person",
+                r = c.execute("DELETE FROM invites WHERE login=? AND expires > ? RETURNING person, admin",
                               (login, time.time())).fetchone()
                 if r is None:
                     return None
-                c.execute("""INSERT INTO viewers(name, password, created, person) VALUES (?,?,?,?)
-                             ON CONFLICT(person) DO UPDATE SET name=excluded.name, password=excluded.password""",
-                          (name, stored, time.time(), r["person"]))
+                c.execute("""INSERT INTO viewers(name, password, created, person, admin) VALUES (?,?,?,?,?)
+                             ON CONFLICT(person) DO UPDATE SET name=excluded.name, password=excluded.password,
+                                                               admin=MAX(admin, excluded.admin)""",
+                          (name, stored, time.time(), r["person"], r["admin"]))
                 viewer = c.execute("SELECT id FROM viewers WHERE person=?", (r["person"],)).fetchone()["id"]
                 c.execute("DELETE FROM sessions WHERE viewer=?", (viewer,))
         except sqlite3.IntegrityError:
@@ -194,13 +236,20 @@ class Store:
         if r is None:
             r = self.one("SELECT 'invite' kind, login ref, password FROM invites WHERE login=? AND expires > ?",
                          name, time.time())
-            password = password.strip()         # it is copied out of an email
+            password = password.strip()         # it is copied out of a message
         ok = password_ok(password, r["password"] if r else NOBODY)
         return (r["kind"], str(r["ref"])) if r and ok else None
 
     def viewer_password_ok(self, viewer: int, password: str) -> bool:
         r = self.one("SELECT password FROM viewers WHERE id=?", viewer)
         return password_ok(password, r["password"] if r else NOBODY)
+
+    def change_password(self, viewer: int, password: str, keep: str) -> None:
+        """Signs out every device but this one (`keep`: its sign-in)."""
+        stored = hash_password(password)
+        with self.tx() as c:
+            c.execute("UPDATE viewers SET password=? WHERE id=?", (stored, viewer))
+            c.execute("DELETE FROM sessions WHERE viewer=? AND hash != ?", (viewer, digest(keep)))
 
     def start_step(self, kind: str, ref: str) -> str:
         """Remember for a few minutes that a password was right, while the next page of the sign-in is open."""
@@ -227,9 +276,15 @@ class Store:
         return token
 
     def signed_in(self, token: str | None) -> sqlite3.Row | None:
-        """The viewer (id, name, two_step), or None."""
-        return self.one("""SELECT v.id, v.name, v.totp IS NOT NULL two_step FROM sessions s JOIN viewers v ON v.id=s.viewer
+        """The viewer (id, name, person, admin, two_step), or None."""
+        return self.one("""SELECT v.id, v.name, v.person, v.admin, v.totp IS NOT NULL two_step FROM sessions s JOIN viewers v ON v.id=s.viewer
                            WHERE s.hash=? AND s.expires > ?""", digest(token), time.time()) if token else None
+
+    def renew(self, token: str) -> bool:
+        """Start a sign-in's time again, at most once a day. True: the cookie needs the same."""
+        with self.tx() as c:
+            return c.execute("UPDATE sessions SET expires=? WHERE hash=? AND expires < ?",
+                             (time.time() + SESSION_S, digest(token), time.time() + SESSION_S - DAY)).rowcount > 0
 
     def sign_out(self, token: str) -> None:
         with self.tx() as c:
@@ -287,6 +342,23 @@ class Store:
         r = self.one("SELECT id FROM viewers WHERE person=?", person)
         return r and r["id"]
 
+    def people(self) -> list[sqlite3.Row]:
+        return self.all("""SELECT person, name, admin, totp IS NOT NULL two_step,
+                                  (SELECT COUNT(*) FROM sessions s WHERE s.viewer=v.id AND s.expires > unixepoch()) devices
+                           FROM viewers v ORDER BY person""")
+
+    def open_invites(self) -> list[sqlite3.Row]:
+        return self.all("SELECT person, admin FROM invites WHERE expires > unixepoch() ORDER BY person")
+
+    def is_admin(self, person: str) -> bool:
+        """An admin, or invited as one."""
+        return self.one("""SELECT 1 FROM viewers WHERE person=? AND admin UNION
+                           SELECT 1 FROM invites WHERE person=? AND admin AND expires > unixepoch()""", person, person) is not None
+
+    def make_admin(self, person: str) -> bool:
+        with self.tx() as c:
+            return c.execute("UPDATE viewers SET admin=1 WHERE person=?", (person,)).rowcount > 0
+
     def sign_out_everywhere(self, person: str) -> int:
         with self.tx() as c:
             return c.execute("DELETE FROM sessions WHERE viewer=(SELECT id FROM viewers WHERE person=?)", (person,)).rowcount
@@ -327,7 +399,12 @@ class Store:
         return sum(f.stat().st_size for f in self.media.iterdir() if f.is_file())
 
     def has_room(self) -> bool:
-        return shutil.disk_usage(self.media).free > MIN_FREE_BYTES
+        """Room for one more upload: on the disk, and within the size limit once the oldest visits have gone."""
+        if shutil.disk_usage(self.media).free <= MIN_FREE_BYTES:
+            return False
+        if self.used() > self.max_bytes:
+            self.tidy()
+        return self.used() <= self.max_bytes
 
     def tidy(self, now: float | None = None) -> int:
         """Delete visits past the age limit, then the oldest ones until the rest fit the size limit, and files that

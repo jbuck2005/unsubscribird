@@ -14,9 +14,6 @@ import logging
 import os
 import re
 import secrets
-import threading
-import time
-from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
@@ -30,9 +27,9 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import totp
+from . import invitation, totp
 from .config import settings
-from .store import KINDS, MAX_PASSWORD, MIN_PASSWORD, SESSION_S, STEP_S, VISIT_ID, NameTaken, Store
+from .store import KINDS, MAX_PASSWORD, MIN_PASSWORD, SESSION_S, STEP_S, VISIT_ID, Busy, NameTaken, Store
 
 HERE = Path(__file__).resolve().parent
 SHARED = next(p for p in (HERE / "shared", HERE.parents[1] / "app/wbs/static") if p.is_dir())   # image, or the repo
@@ -55,29 +52,21 @@ HEADERS = {
 
 
 class Limit:
-    """At most `limit` failures per key in `window` seconds, in memory. A restart forgets them."""
+    """At most `limit` tries per person or address in `window` seconds."""
 
-    def __init__(self, limit: int, window: float) -> None:
-        self.limit, self.window = limit, window
-        self.hits: dict[str, deque[float]] = {}
-        self.lock = threading.Lock()
+    def __init__(self, what: str, limit: int, window: float) -> None:
+        self.what, self.rule = what, (limit, window)
 
-    def full(self, key: str) -> bool:
-        with self.lock:
-            q = self.hits.get(key, deque())
-            while q and q[0] < time.time() - self.window:
-                q.popleft()
-            return len(q) >= self.limit
+    def full(self, who: str) -> bool:
+        return store.full(self.what, who, *self.rule)
 
-    def hit(self, key: str) -> None:
-        with self.lock:
-            if len(self.hits) > 4096:
-                self.hits.pop(next(iter(self.hits)))
-            self.hits.setdefault(key, deque()).append(time.time())
+    def take(self, who: str) -> int | None:
+        return store.take(self.what, who, *self.rule)
 
 
 store = Store(settings.data, settings.keep_days, settings.max_bytes)
-by_visitor, by_name, by_code, by_flag = Limit(10, 900), Limit(30, 3600), Limit(5, 900), Limit(60, 3600)
+by_visitor, by_key, by_name = Limit("visitor", 10, 900), Limit("key", 10, 900), Limit("name", 30, 3600)
+by_code, by_flag, by_remove = Limit("code", 5, 900), Limit("flag", 60, 3600), Limit("remove", 20, 3600)
 
 
 @asynccontextmanager
@@ -114,11 +103,11 @@ async def guard(request: Request, call_next):
         return JSONResponse({"detail": "unknown address"}, 421)
     station = path.startswith("/api/station/")
     if station:
-        if by_visitor.full("key " + visitor(request)):
+        if await run_in_threadpool(by_key.full, visitor(request)):
             return JSONResponse({"detail": "too many tries"}, 429)
         kind, _, key = request.headers.get("authorization", "").partition(" ")
         if kind.lower() != "bearer" or not await run_in_threadpool(store.station_key_ok, key.strip()):
-            by_visitor.hit("key " + visitor(request))
+            await run_in_threadpool(by_key.take, visitor(request))
             return JSONResponse({"detail": "wrong key"}, 401)
     elif request.method not in ("GET", "HEAD") and request.headers.get("origin") != settings.url:
         return JSONResponse({"detail": "this request came from another site"}, 403)
@@ -130,11 +119,18 @@ async def guard(request: Request, call_next):
             return JSONResponse({"detail": "sign in first"}, 401, HEADERS)
     r = await call_next(request)
     r.headers.update(HEADERS)
+    if path == "/" and await run_in_threadpool(store.renew, request.cookies[COOKIE]):
+        r.set_cookie(COOKIE, request.cookies[COOKIE], max_age=SESSION_S, **SAFE)
     if path.startswith("/media/"):
-        r.headers["Cache-Control"] = "private, max-age=86400"
+        r.headers["Cache-Control"] = "private, max-age=600"      # short: a removed visit should be gone everywhere
     elif not path.startswith(("/static/", "/shared/")):
         r.headers["Cache-Control"] = "no-store"
     return r
+
+
+@app.exception_handler(Busy)
+def busy(request: Request, _):
+    return page(request, "login.html", 503, error="The site is busy. Wait a moment and try again.")
 
 
 def page(request: Request, template: str, status: int = 200, **more):
@@ -184,16 +180,16 @@ def login_page(request: Request):
 def login(request: Request, name: Annotated[str, Form(max_length=80)] = "",
           password: Annotated[str, Form(max_length=MAX_PASSWORD)] = ""):
     name = " ".join(name.split())
-    who = [(by_visitor, visitor(request)), (by_name, name.casefold())]
-    if any(limit.full(key) for limit, key in who):
+    tries = by_visitor.take(visitor(request)), by_name.take(name.casefold())
+    if None in tries:
         return page(request, "login.html", 429, error=TOO_MANY)
     match store.check_login(name, password):
         case ("viewer", viewer):
+            store.give_back(*tries)
             return password_was_right(int(viewer))
         case ("invite", temporary):
+            store.give_back(*tries)
             return go("/setup", step=store.start_step("setup", temporary))
-    for limit, key in who:
-        limit.hit(key)
     return page(request, "login.html", 401, error="That username and password don't match.", name=name)
 
 
@@ -260,19 +256,20 @@ def code(request: Request, code: Annotated[str, Form(max_length=40)] = ""):
     viewer = store.step(token, "code")
     if not viewer:
         return RedirectResponse("/login", 303)
-    if by_code.full(viewer):
+    if (attempt := by_code.take(viewer)) is None:
         return page(request, "code.html", 429, error=TOO_MANY)
     if not store.code_ok(int(viewer), code):
-        by_code.hit(viewer)
         return page(request, "code.html", 401, error="That code isn't right, or was used already. Wait for the next one.")
+    store.give_back(attempt)
     store.end_step(token)
     return go("/", session=int(viewer))
 
 
-# ---- two-step login, for a viewer who is signed in ------------------------------------------------------------
+# ---- a viewer's own login -------------------------------------------------------------------------------------
 def account(request: Request, status: int = 200, **more):
     return page(request, "account.html", status, **{"viewer": request.state.viewer["name"],
-                                                    "on": bool(request.state.viewer["two_step"])} | more)
+                                                    "on": bool(request.state.viewer["two_step"]),
+                                                    "admin": request.state.viewer["admin"], "least": MIN_PASSWORD} | more)
 
 
 @app.get("/account", response_class=HTMLResponse)
@@ -280,16 +277,32 @@ def account_page(request: Request):
     return account(request)
 
 
-def confirmed(request: Request, password: str):
+def confirmed(request: Request, password: str, show=account):
     """Changing how somebody signs in needs their password: a phone left on the table isn't enough. Returns the page
     to show when it is wrong, else None."""
-    viewer = str(request.state.viewer["id"])
-    if by_code.full(viewer):
-        return account(request, 429, error=TOO_MANY)
-    if not store.viewer_password_ok(int(viewer), password):
-        by_code.hit(viewer)
-        return account(request, 401, error="That isn't your password.")
+    viewer = request.state.viewer["id"]
+    attempt = by_code.take(str(viewer))
+    if attempt is None:
+        return show(request, 429, error=TOO_MANY)
+    if not store.viewer_password_ok(viewer, password):
+        return show(request, 401, error="That isn't your password.")
+    store.give_back(attempt)
     return None
+
+
+@app.post("/account/password")
+def new_password(request: Request, password: Annotated[str, Form(max_length=MAX_PASSWORD)] = "",
+                 fresh: Annotated[str, Form(max_length=MAX_PASSWORD)] = "",
+                 again: Annotated[str, Form(max_length=MAX_PASSWORD)] = ""):
+    v = request.state.viewer
+    error = "The two new passwords aren't the same." if fresh != again else \
+        weak(fresh, v["name"], v["person"], settings.name, settings.address)
+    if error:
+        return account(request, 400, error=error)
+    if wrong := confirmed(request, password):
+        return wrong
+    store.change_password(v["id"], fresh, keep=request.cookies[COOKIE])
+    return account(request, done="Your password is changed, and your other devices are signed out.")
 
 
 def scan(request: Request, secret: str, status: int = 200, error: str | None = None):
@@ -312,12 +325,12 @@ def two_step_on(request: Request, code: Annotated[str, Form(max_length=40)] = ""
     secret = store.waiting_totp(viewer)
     if not secret:
         return RedirectResponse("/account", 303)
-    if by_code.full(str(viewer)):
+    if (attempt := by_code.take(str(viewer))) is None:
         return account(request, 429, error=TOO_MANY)
     codes = store.turn_on_totp(viewer, code, keep=request.cookies[COOKIE])
     if codes is None:
-        by_code.hit(str(viewer))
         return scan(request, secret, 401, "That code isn't right. Check that your phone sets its clock by itself.")
+    store.give_back(attempt)
     return account(request, on=True, codes=codes)
 
 
@@ -327,6 +340,86 @@ def two_step_off(request: Request, password: Annotated[str, Form(max_length=MAX_
         return wrong
     store.turn_off_totp(request.state.viewer["id"])
     return RedirectResponse("/account", 303)
+
+
+# ---- the admin's page: who has a login --------------------------------------------------------------------------
+# An admin is made on the server (python -m birdportal admin "Name"), needs two-step login, and types their password
+# to open the page. Admins can't change each other here, so one stolen login can't lock out the rest.
+EMAIL = re.compile(r"[^\s@<>,;:?&\"()\[\]\\]+@[^\s@<>,;:?&\"()\[\]\\]+\.[^\s@<>,;:?&\"()\[\]\\]+")
+
+
+def people(request: Request, status: int = 200, **more):
+    return page(request, "people.html", status, **{"locked": False, "people": store.people(), "invites": store.open_invites()} | more)
+
+
+def locked(request: Request, status: int = 200, **more):
+    return page(request, "people.html", status, locked=True, **more)
+
+
+def not_admin(request: Request):
+    """The page to show instead of the admin's, or None when they may see it."""
+    v = request.state.viewer
+    if not v["admin"]:
+        raise HTTPException(404)
+    if not v["two_step"]:
+        return account(request, 403, error="The People page needs two-step login. Turn it on here first.")
+    return None if store.step(request.cookies.get(STEP), "admin") == str(v["id"]) else locked(request)
+
+
+@app.get("/people", response_class=HTMLResponse)
+def people_page(request: Request):
+    return not_admin(request) or people(request)
+
+
+@app.post("/people/open")
+def open_people(request: Request, password: Annotated[str, Form(max_length=MAX_PASSWORD)] = ""):
+    v = request.state.viewer
+    if not v["admin"] or not v["two_step"]:
+        return not_admin(request)
+    if wrong := confirmed(request, password, show=locked):
+        return wrong
+    r = RedirectResponse("/people", 303)
+    r.set_cookie(STEP, store.start_step("admin", str(v["id"])), max_age=STEP_S, **SAFE)
+    return r
+
+
+@app.post("/people/invite")
+def make_invitation(request: Request, person: Annotated[str, Form(max_length=80)] = "",
+                    email: Annotated[str, Form(max_length=200)] = ""):
+    """The invitation, ready to send. It is shown once, and the email address only goes into the link to the admin's
+    own email app."""
+    if refused := not_admin(request):
+        return refused
+    person, email = " ".join(person.split()), email.strip()
+    if not 0 < len(person) <= 40 or not person.isprintable():
+        return people(request, 400, error="Type a name of at most 40 characters.")
+    if email and not EMAIL.fullmatch(email):
+        return people(request, 400, error="That isn't an email address.", person=person)
+    if store.is_admin(person):
+        return people(request, 409, error=f"{person} is an admin. Only the command line on the server can change that login.")
+    text = invitation.text(settings, person, *store.invite(person))
+    return page(request, "invitation.html", person=person, text=text, mailto=invitation.mailto(settings, email, text))
+
+
+@app.post("/people/change")
+def change_person(request: Request, person: Annotated[str, Form(max_length=80)] = "",
+                  what: Annotated[str, Form(max_length=20)] = ""):
+    if refused := not_admin(request):
+        return refused
+    if store.is_admin(person):
+        return people(request, 409, error=f"{person} is an admin. Only the command line on the server can change that login.")
+    match what:
+        case "withdraw":
+            store.withdraw(person)
+        case "signout":
+            store.sign_out_everywhere(person)
+        case "no-two-step" if viewer := store.viewer(person):
+            store.turn_off_totp(viewer)
+        case "remove":
+            store.remove_viewer(person)
+        case _:
+            raise HTTPException(400)
+    return RedirectResponse("/people", 303)
 
 
 @app.post("/logout")
@@ -340,7 +433,7 @@ def logout(request: Request):
 # ---- what viewers see ---------------------------------------------------------------------------------------
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
-    return page(request, "home.html", viewer=request.state.viewer["name"])
+    return page(request, "home.html", viewer=request.state.viewer["name"], admin=request.state.viewer["admin"])
 
 
 def visit_id(visit: str) -> str:
@@ -401,19 +494,19 @@ def wrong(request: Request, visit: Visit, body: Note):
     """"Wrong bird?": kept until the station collects it."""
     if not store.one("SELECT 1 FROM visits WHERE id=?", visit):
         raise HTTPException(404)
-    who = str(request.state.viewer["id"])
-    if by_flag.full(who):
+    if by_flag.take(str(request.state.viewer["id"])) is None:
         raise HTTPException(429, "too many at once, try again later")
-    by_flag.hit(who)
     store.feedback(visit, "wrong", " ".join(body.note.split())[:80])
     return {"ok": True}
 
 
 @app.post("/api/visits/{visit}/remove")
-def remove(visit: Visit):
+def remove(request: Request, visit: Visit):
     """Delete a visit from the portal for good, at once. The station is told, and keeps its own copy."""
     if not store.one("SELECT 1 FROM visits WHERE id=?", visit):
         raise HTTPException(404)
+    if by_remove.take(str(request.state.viewer["id"])) is None:
+        raise HTTPException(429, "too many at once, try again later")
     store.drop_visit(visit, for_good=True)
     store.feedback(visit, "remove")
     return {"ok": True}
@@ -448,7 +541,7 @@ async def upload(request: Request, visit: Visit, kind: str):
     limit = settings.max_clip if kind == "mp4" else MAX_PHOTO
     if int(request.headers.get("content-length") or 0) > limit:
         raise HTTPException(413, "too big")
-    if not store.has_room():
+    if not await run_in_threadpool(store.has_room):
         raise HTTPException(507, "the disk is almost full")
     path = store.file(visit, kind)
     tmp = path.with_name(f"{visit}.{secrets.token_hex(4)}.part")

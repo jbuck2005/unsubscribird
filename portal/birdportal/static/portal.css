@@ -16,6 +16,18 @@
 .qr svg { width: 100%; max-width: 260px; height: auto; border-radius: 12px; }
 .codes { font: 600 18px ui-monospace, monospace; list-style: none; padding: 0; overflow-wrap: anywhere; }
 ul.codes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.door button.go { width: 100%; font: inherit; font-weight: 700; border: 0; cursor: pointer; margin-top: 0; }
+.door button.go[hidden] { display: none; }
+.door textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 15px; padding: 12px; border-radius: 12px;
+  border: 1px solid var(--muted); background: var(--panel); color: var(--text); }
+.door details { margin-top: 20px; text-align: left; }
+.door summary { color: var(--accent); cursor: pointer; font-weight: 600; padding: 6px 0; }
+.people { list-style: none; padding: 0; margin: 28px 0 0; text-align: left; }
+.people li { padding: 12px 0; border-top: 1px solid var(--muted); overflow-wrap: anywhere; }
+.people li > span { display: block; color: var(--muted); font-size: 15px; }
+.people details { margin-top: 4px; }
+.people form { gap: 8px; }
+.people form button { background: var(--panel); color: var(--text); padding: 10px; }
 .hint { color: var(--muted); font-size: 15px; margin: 0; }
 .door > .hint { margin-top: 20px; }
 .error { color: var(--text); border-left: 4px solid var(--cta); padding: 6px 12px; margin: 0; }

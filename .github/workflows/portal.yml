@@ -54,7 +54,5 @@ jobs:
           step=$(sed -n 's/^set-cookie: \(__Host-portal-step=[^;]*\).*/\1/Ip' /tmp/head)
           expect 303 -H "Cookie: $step" "${form[@]}" "name=robin" --data-urlencode "password=$own" --data-urlencode "again=$own" "$at/setup"
           expect 303 "${form[@]}" "name=robin" --data-urlencode "password=$own" "$at/login"
-          # Emailing one, without a mail server set up: the container starts and says so
-          { docker compose run --rm invite "Robin" robin@example.org || true; } | grep "Email isn't set up"
       - if: failure()
         run: docker compose logs --tail 100

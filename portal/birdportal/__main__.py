@@ -1,6 +1,7 @@
 """Commands for whoever runs the portal:  docker compose exec portal python -m birdportal <command>
 
   key                  make the key the home station uploads with (an earlier one stops working)
+  admin "Name"         let Name invite and manage the others on the portal's People page; makes their login if needed
   invite "Name"        make a temporary login for Name, who then chooses their own; also for a forgotten password
   viewers              list who has a login, and open invites
   signout "Name"       sign Name out on every device
@@ -8,58 +9,36 @@
   remove "Name"        remove Name's login
   erase --yes          delete every visit, picture and clip
 
-Name is what you called them in the invite. To email the invite:
-
-  docker compose run --rm invite "Name" name@example.org
+Name is what you called them in the invite.
 """
 
 from __future__ import annotations
 
 import sys
-import time
 
-from . import mail
+from . import invitation
 from .config import settings
-from .store import INVITE_S, Store
-
-
-def invite(store: Store, person: str, to: str | None) -> int:
-    if to is not None and (why := mail.problem(settings, to)):
-        print(why)
-        return 1
-    login, password = store.invite(person)
-    until = time.strftime("%B %d, %Y", time.localtime(time.time() + INVITE_S)).replace(" 0", " ")
-    if to is None:
-        print(f"Send this to {person} in a way only they can read. It works once, until {until}:\n\n"
-              f"{settings.url}/login\nUsername: {login}\nPassword: {password}")
-        return 0
-    try:
-        mail.send(settings, mail.message(settings, to, person, login, password, until))
-    except mail.NotSent as why:
-        store.withdraw(login)
-        print(f"Not sent, and the invite is withdrawn. {why}")
-        return 1
-    print(f"Sent. {person}'s temporary login works once, until {until}.")
-    return 0
+from .store import Store
 
 
 def main(args: list[str]) -> int:
     store = Store(settings.data, settings.keep_days, settings.max_bytes)
-    name = " ".join(args[1].split())[:40] if len(args) >= 2 else ""
-    if len(args) > (3 if args[:1] == ["invite"] else 2):
-        args = []
+    name = " ".join(args[1].split())[:40] if len(args) == 2 else ""
     match args[:1]:
-        case ["key"]:
+        case ["key"] if len(args) == 1:
             print("Put these in the home station's settings. The key is shown only now:\n")
             print(f"UNSUB_PORTAL_URL={settings.url}\nUNSUB_PORTAL_KEY={store.new_station_key()}")
-        case ["invite"] if name:
-            return invite(store, name, args[2].strip() if len(args) == 3 else None)
+        case ["admin"] if name and store.make_admin(name):
+            print(f"{name} is an admin now. The People page is next to Account; it needs two-step login.")
+        case ["admin" | "invite" as what] if name:
+            login, password = store.invite(name, admin=what == "admin")
+            print(f"Send this to {name} in a way only they can read, or use it yourself:\n")
+            print(invitation.text(settings, name, login, password))
         case ["viewers"]:
-            for r in store.all("""SELECT person, name, totp, (SELECT COUNT(*) FROM sessions s WHERE s.viewer=v.id) n
-                                  FROM viewers v ORDER BY person"""):
-                print(f"{r['person']}: username {r['name']}, signed in on {r['n']} device(s), "
-                      f"two-step login {'on' if r['totp'] else 'off'}")
-            for r in store.all("SELECT person FROM invites WHERE expires > unixepoch() ORDER BY person"):
+            for r in store.people():
+                print(f"{r['person']}: username {r['name']}, signed in on {r['devices']} device(s), "
+                      f"two-step login {'on' if r['two_step'] else 'off'}{', admin' if r['admin'] else ''}")
+            for r in store.open_invites():
                 print(f"{r['person']}: invited, not used yet")
         case ["signout"] if name:
             print(f"Signed out on {store.sign_out_everywhere(name)} device(s)")
