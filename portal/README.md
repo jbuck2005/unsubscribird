@@ -116,7 +116,7 @@ only they can read: whoever opens it first gets the login.
 
 | To | In the `portal` folder on the server |
 |---|---|
-| Update | `git pull && docker compose up -d --build --pull` |
+| Update | `git pull && docker compose build --pull && docker compose up -d` |
 | See who has a login | `docker compose exec portal python -m birdportal viewers` |
 | Reset a forgotten password | make a new invite with the same name; it signs out their other devices |
 | Sign out a lost phone | `… python -m birdportal signout "Robin"` |
