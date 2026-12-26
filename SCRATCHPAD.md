@@ -5,6 +5,13 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-26: Portal gets its own version
+- The bird portal now has its own version number, changelog, release notes and releases, starting at 0.1.0. The code stays in this repo.
+- A `portal-v*` tag publishes only the portal, and a `v*` tag only the station. One release a day is counted for each.
+- Fixed a wrong error name in the portal guide's table of problems.
+- All tests pass. The new release workflow hasn't run yet, since it needs a tag.
+- Merged into edge (#99). Next: tag `portal-v0.1.0` from main when I want the first portal release.
+
 ## 2026-12-26: Portal images and setup guide
 - The bird portal now gets ready-made images on GitHub, like the station does. A server no longer needs a checkout or a build.
 - Rewrote the portal guide as nine steps, with a table for the problems I ran into on the first real setup.
