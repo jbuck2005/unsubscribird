@@ -24,7 +24,6 @@ services:
     mem_limit: 512m
     logging: &logging {driver: json-file, options: {max-size: 5m, max-file: "2"}}
   portal:
-    image: birdportal-portal
     build:
       context: ..
       dockerfile: portal/Dockerfile
@@ -38,31 +37,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     mem_limit: 512m
     logging: *logging
-  # Emails an invite, then is gone:  docker compose run --rm invite "Name" name@example.org
-  # Apart from the site, so that the site needs neither the internet nor the mail password.
-  invite:
-    profiles: [invite]
-    image: birdportal-portal
-    pull_policy: never
-    entrypoint: [python, -m, birdportal, invite]
-    environment:
-      <<: *settings
-      PORTAL_SMTP_HOST: ${PORTAL_SMTP_HOST:-}
-      PORTAL_SMTP_PORT: ${PORTAL_SMTP_PORT:-465}
-      PORTAL_SMTP_USER: ${PORTAL_SMTP_USER:-}
-      PORTAL_SMTP_PASSWORD: ${PORTAL_SMTP_PASSWORD:-}
-      PORTAL_SMTP_FROM: ${PORTAL_SMTP_FROM:-}
-    volumes: ["data:/data"]
-    networks: [mail]
-    healthcheck: {disable: true}
-    read_only: true
-    tmpfs: [/tmp]
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    mem_limit: 256m
-    logging: {driver: none}
 networks:
-  mail:
   front:
   inside:
     internal: true     # the portal itself can't reach the internet, and the internet can't reach it

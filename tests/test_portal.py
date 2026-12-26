@@ -1,15 +1,18 @@
 """The viewing portal (portal/) and the station's side of it (wbs/portal.py), talking to each other in memory."""
 import base64
+import html
 import io
 import os
 import re
-import smtplib
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 import requests
@@ -42,8 +45,6 @@ JPEG = b"\xff\xd8\xff\xe0" + b"x" * 40
 def store(tmp_path, monkeypatch):
     fresh = Store(tmp_path / "portal")
     monkeypatch.setattr(site, "store", fresh)
-    for limit in (site.by_visitor, site.by_name, site.by_code, site.by_flag):
-        limit.hits.clear()
     return fresh
 
 
@@ -246,69 +247,153 @@ def test_a_half_done_sign_in_ends_by_itself(store, monkeypatch):
     assert browser(headers=ORIGIN).post("/setup", data={}).headers["location"] == "/login"
 
 
-# ---- invites by email --------------------------------------------------------------------------------------------
-
-class Server:
-    """smtplib.SMTP and SMTP_SSL, as birdportal.mail uses them."""
-    log, fails = [], None
-
-    def __init__(self, host, port, timeout, context=None):
-        self.log.append(("connect", host, port, bool(context and context.check_hostname)))
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        pass
-
-    def starttls(self, context):
-        self.log.append(("starttls", context.check_hostname))
-
-    def login(self, user, password):
-        self.log.append(("login", user, password))
-        if self.fails:
-            raise self.fails
-
-    def send_message(self, m):
-        self.log.append(m)
-
+# ---- the admin's page ----------------------------------------------------------------------------------------------
 
 @pytest.fixture
-def mailbox(store, monkeypatch):
-    monkeypatch.setattr("birdportal.__main__.Store", lambda *a: store)
-    monkeypatch.setattr("birdportal.mail.smtplib.SMTP", Server)
-    monkeypatch.setattr("birdportal.mail.smtplib.SMTP_SSL", Server)
-    for k, v in dict(smtp_host="mail.example.org", smtp_port=465, smtp_user="birds@example.org", smtp_password="hush",
-                     mail_from="birds@example.org").items():
-        monkeypatch.setattr(site.settings, k, v)
-    Server.log, Server.fails = [], None
-    return Server
+def boss(store):
+    """An admin with two-step login on and the People page open. Their viewer id is 1."""
+    c = viewer(store, "Robin")
+    assert c.get("/people").status_code == 404 and c.post("/people/open", data={"password": PASSWORD}).status_code == 404
+    store.make_admin("Robin")
+    assert c.get("/people").status_code == 403                          # not without two-step login
+    turn_on(c, store)
+    assert 'action="/people/open"' in c.get("/people").text             # nor without the password
+    assert c.post("/people/invite", data={"person": "Wren"}).status_code == 200 and not store.open_invites()
+    assert c.post("/people/open", data={"password": "wrong"}).status_code == 401
+    assert c.post("/people/open", data={"password": PASSWORD}).headers["location"] == "/people"
+    return c
 
 
-def test_an_invite_by_email(store, mailbox, capsys, monkeypatch):
-    assert command(["invite", "Robin", "robin@example.net"]) == 0
-    assert mailbox.log[:2] == [("connect", "mail.example.org", 465, True), ("login", "birds@example.org", "hush")]
-    m, text = mailbox.log[2], mailbox.log[2].get_content()
-    login, password = re.search(r"Username +(\S+)", text)[1], re.search(r"Password +(\S+)", text)[1]
-    assert m["To"] == "robin@example.net" and f"{URL}/login" in text
+def test_an_admin_makes_an_invitation(store, boss):
+    r = boss.post("/people/invite", data={"person": " Wren  O'Hara ", "email": "wren+birds@example.net"})
+    text = html.unescape(re.search(r"<textarea[^>]*>(.*?)</textarea>", r.text, re.S)[1])
+    login, password = re.search(r"/login#(guest-\w+)\.([\w-]+)\n", text).groups()
+    assert "Hello Wren O'Hara," in text and f"Username: {login}" in text and f"Password: {password}" in text
+    link = urlsplit(html.unescape(re.search(r'href="(mailto:[^"]+)"', r.text)[1]))
+    assert unquote(link.path) == "wren+birds@example.net"
+    assert parse_qs(link.query)["body"][0].replace("\r\n", "\n") == text
     assert store.check_login(login, password) == ("invite", login)
-    said = capsys.readouterr().out
-    assert "Sent" in said and login not in said and password not in said                  # only in the email
+    assert "Wren O&#39;Hara" in boss.get("/people").text and password not in boss.get("/people").text
     raw = b"".join(f.read_bytes() for f in store.path.parent.glob("portal.sqlite3*"))
-    assert b"example.net" not in raw                                    # the address isn't kept
-    monkeypatch.setattr(site.settings, "smtp_port", 587)
-    command(["invite", "Robin", "robin@example.net"])
-    assert mailbox.log[3:5] == [("connect", "mail.example.org", 587, False), ("starttls", True)]
+    assert b"example.net" not in raw and password.encode() not in raw
+    for bad in ({"person": ""}, {"person": "W" * 41}, {"person": "a\x00b"}, {"person": "Jay", "email": "x@y.z?bcc=all@y.z"}):
+        assert boss.post("/people/invite", data=bad).status_code == 400, bad
+    assert [r["person"] for r in store.open_invites()] == ["Wren O'Hara"]
 
 
-def test_an_invite_that_cannot_be_sent_is_withdrawn(store, mailbox, capsys, monkeypatch):
-    mailbox.fails = smtplib.SMTPAuthenticationError(535, b"no")
-    assert command(["invite", "Robin", "robin@example.net"]) == 1 and "refused" in capsys.readouterr().out
-    for to in ("robin", "robin@example.net\nBcc: all@example.net", "a@b.c,d@e.f"):
-        assert command(["invite", "Robin", to]) == 1
-    monkeypatch.setattr(site.settings, "smtp_host", "")
-    assert command(["invite", "Robin", "robin@example.net"]) == 1 and "set up" in capsys.readouterr().out
-    assert not store.one("SELECT 1 FROM invites")
+def test_an_admin_manages_the_others_but_not_admins(store, boss):
+    wren = viewer(store, "Wren")
+    change = lambda person, what: boss.post("/people/change", data={"person": person, "what": what}).status_code
+    assert change("Wren", "signout") == 303 and wren.get("/api/day").status_code == 401
+    store.invite("Jay")
+    assert change("Jay", "withdraw") == 303 and not store.open_invites()
+    assert change("Wren", "nonsense") == 400
+    store.invite("Lark", admin=True)
+    for person in ("Robin", "lark"):
+        assert change(person, "remove") == 409 and boss.post("/people/invite", data={"person": person}).status_code == 409
+    assert change("Wren", "remove") == 303 and store.viewer("Wren") is None
+    viewer(store, "Finch")
+    other = viewer(store, "Heron")                                      # not an admin: no page, no actions
+    for path in ("/people/invite", "/people/change"):
+        assert other.post(path, data={"person": "Finch", "what": "remove"}).status_code == 404
+    with store.tx() as t:
+        t.execute("UPDATE steps SET expires=0")
+    assert change("Finch", "remove") == 200 and store.viewer("Finch")   # the page closes by itself
+
+
+def test_an_admin_is_made_on_the_server(store, monkeypatch, capsys):
+    monkeypatch.setattr("birdportal.__main__.Store", lambda *a: store)
+    command(["admin", "Robin"])
+    login, password = re.search(r"/login#(guest-\w+)\.([\w-]+)\n", capsys.readouterr().out).groups()
+    c = browser(headers=ORIGIN)
+    c.post("/login", data={"name": login, "password": password})
+    c.post("/setup", data={"name": "robin", "password": PASSWORD, "again": PASSWORD})
+    assert store.signed_in(c.cookies["__Host-portal"])["admin"] == 1
+    viewer(store, "Wren")
+    command(["admin", "wren"])
+    assert "is an admin now" in capsys.readouterr().out and store.is_admin("Wren") and not store.open_invites()
+    viewer(store, "Wren")                                               # a new password keeps them one
+    assert store.is_admin("Wren")
+
+
+# ---- limits and lengths of time ------------------------------------------------------------------------------------
+
+def test_many_wrong_passwords_at_the_same_moment_are_limited_too(store, monkeypatch):
+    now, most, lock = [0], [0], threading.Lock()
+
+    def slow(*a, **k):
+        with lock:
+            now[0] += 1
+            most[0] = max(most[0], now[0])
+        time.sleep(0.02)
+        with lock:
+            now[0] -= 1
+        return b"x" * 64
+
+    monkeypatch.setattr("birdportal.store.hashlib.scrypt", slow)
+    guess = lambda i: browser(headers=ORIGIN | {"X-Real-IP": "192.0.2.1"}).post("/login", data={"name": f"n{i}", "password": "x"}).status_code
+    with ThreadPoolExecutor(40) as pool:
+        got = list(pool.map(guess, range(40)))
+    assert got.count(401) == 10 and got.count(429) == 30 and most[0] <= 2
+
+
+def test_when_too_many_passwords_wait_the_site_says_busy(store, monkeypatch):
+    monkeypatch.setattr("birdportal.store.CHECKS", type("Full", (), {"acquire": lambda self, timeout: False})())
+    r = browser(headers=ORIGIN).post("/login", data={"name": "Robin", "password": "x"})
+    assert r.status_code == 503 and "busy" in r.text
+
+
+def test_a_restart_does_not_forget_the_limits_nor_keep_addresses(store, monkeypatch):
+    c = browser(headers=ORIGIN | {"X-Real-IP": "192.0.2.1"})
+    for _ in range(10):
+        c.post("/login", data={"name": "Robin", "password": "guess"})
+    monkeypatch.setattr(site, "store", Store(store.path.parent))
+    assert c.post("/login", data={"name": "Robin", "password": "guess"}).status_code == 429
+    raw = b"".join(f.read_bytes() for f in store.path.parent.glob("portal.sqlite3*"))
+    assert b"192.0.2.1" not in raw
+    with store.tx() as t:
+        t.execute("UPDATE tries SET at=at-1000")
+    assert c.post("/login", data={"name": "Robin", "password": "guess"}).status_code == 401
+
+
+def test_a_sign_in_lasts_while_it_is_used(store):
+    c = viewer(store)
+    assert "set-cookie" not in c.get("/").headers
+    with store.tx() as t:
+        t.execute("UPDATE sessions SET expires=? ", (time.time() + 5 * 86400,))
+    assert "max-age=7776000" in c.get("/").headers["set-cookie"].lower()
+    assert store.one("SELECT expires FROM sessions")["expires"] > time.time() + 89 * 86400
+
+
+def test_viewers_change_their_own_password(store):
+    c, other, new = viewer(store), sign_in()[0], "nine herons on a gate"
+    data = {"password": PASSWORD, "fresh": new, "again": new}
+    assert c.post("/account/password", data=data | {"password": "wrong"}).status_code == 401
+    assert c.post("/account/password", data=data | {"again": "x"}).status_code == 400
+    assert c.post("/account/password", data=data | {"fresh": "short", "again": "short"}).status_code == 400
+    assert c.post("/account/password", data=data).status_code == 200
+    assert c.get("/api/day").status_code == 200 and other.get("/api/day").status_code == 401
+    assert store.check_login("Robin", new) and not store.check_login("Robin", PASSWORD)
+
+
+def test_nobody_can_empty_the_portal_in_one_go(store):
+    s, v = station(store), viewer(store)
+    for i in range(21):
+        add(s, f"{i:032x}")
+    assert [v.post(f"/api/visits/{i:032x}/remove", json={}).status_code for i in range(21)] == [200] * 20 + [429]
+
+
+def test_uploads_stay_within_the_size_limit(store):
+    s = station(store)
+    for i in range(3):
+        add(s, f"{i:032x}", ts=VISIT["ts"] + i)
+    store.max_bytes = 2 * len(JPEG)
+    store.keep_days = 10**5
+    add(s, f"{3:032x}", ts=VISIT["ts"] + 3)                             # the oldest visit goes first
+    assert store.is_gone(f"{0:032x}") and not store.is_gone(f"{1:032x}")
+    for i in range(4, 8):                                               # pictures whose visit never comes
+        last = s.put(f"/api/station/visits/{i:032x}/jpg", content=JPEG).status_code
+    assert last == 507
 
 
 def test_signing_in_and_out(store):
@@ -398,7 +483,8 @@ def test_the_commands(store, monkeypatch, capsys):
     monkeypatch.setattr("birdportal.__main__.Store", lambda *a: store)
     assert command(["key"]) == 0 and "UNSUB_PORTAL_KEY=" in capsys.readouterr().out
     assert command(["invite", "Robin"]) == 0
-    said = dict(line.split(": ", 1) for line in capsys.readouterr().out.splitlines() if line.startswith(("User", "Pass")))
+    assert "/login#guest-" in (out := capsys.readouterr().out)
+    said = dict(line.split(": ", 1) for line in out.splitlines() if line.startswith(("User", "Pass")))
     assert store.check_login(said["Username"], said["Password"]) == ("invite", said["Username"])
     v = viewer(store, "Robin")
     command(["viewers"])
@@ -506,6 +592,16 @@ def test_what_viewers_say_comes_back(home, store):
     home.run_once()
     assert "Purple Finch" not in shown(store) and not store.one("SELECT 1 FROM feedback")
     assert home.db.one("SELECT 1 FROM visits WHERE trace_id='traceA001' AND excluded=0")    # the station keeps its own
+
+
+def test_feedback_that_does_not_fit_is_skipped(home, store, monkeypatch):
+    home.run_once()
+    pid = store.one("SELECT id FROM visits WHERE species='Blue Jay'")["id"]
+    for odd in ("x", None, [None, "x", {}, {"id": "1"}, {"id": 1}, {"id": 2, "visit": [], "kind": {}}, {"id": 3, "visit": pid, "kind": "wrong"}]):
+        with monkeypatch.context() as m:
+            m.setattr(home, "answer", lambda r, key: odd)
+            home.collect()
+    assert home.db.one("SELECT flagged FROM visits WHERE trace_id='traceA000'")["flagged"]
 
 
 def test_an_outage_loses_nothing_and_says_no_address(home, store):

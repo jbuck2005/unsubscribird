@@ -6,6 +6,7 @@
     <div><h1>{{ brand.wordmark(site) }}</h1><p>Who came to the feeder?</p></div>
   </div>
   <div class="me">
+    {% if admin %}<a class="quiet" href="/people">People</a>{% endif %}
     <a class="quiet" href="/account" title="Signed in as {{ viewer }}">Account</a>
     <form method="post" action="/logout"><button class="quiet">Sign out</button></form>
   </div>

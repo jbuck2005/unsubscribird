@@ -93,33 +93,34 @@ docker compose exec portal python -m birdportal key
 Restart the station. Its Status page then has a **Portal** card. The last 30 days are sent first, then each visit
 within a minute or so of being named. Later corrections and removals follow by themselves.
 
-**5. The viewers.** To invite by email, fill in the `PORTAL_SMTP_` lines in `.env` (any mailbox that can send; Gmail
-needs an [app password](https://myaccount.google.com/apppasswords)). Then, for each person:
+**5. You, as the admin.** On the server:
 
 ```sh
-docker compose run --rm invite "Robin" robin@example.org
+docker compose exec portal python -m birdportal admin "Your name"
 ```
 
-The email holds the address of the portal, a temporary username and a temporary password. They work once, for 7 days,
-and open nothing but a page where the viewer has to choose a username and a strong password of their own. Whoever reads
-the email first can do that, so ask whether it arrived. The email address isn't stored.
+This prints an invitation with a temporary login. Open its link, choose your own username and password, and turn on
+two-step login (any authenticator app), which an admin needs. **People** then appears next to **Account**.
 
-Without a mailbox, this prints the temporary login, for you to pass on in a way only they can read:
+**6. The viewers.** Under **People**, type a name and, if you like, an email address. The portal writes the invitation,
+and a button opens it in your own email app, ready to send. The portal can't send email itself and needs no mail
+password. Messages and other apps work too: use **Copy** or **Share another way**.
 
-```sh
-docker compose exec portal python -m birdportal invite "Robin"
-```
+The link fills in a temporary username and password. They work once, for 7 days, and open nothing but a page where the
+viewer has to choose a username and a strong password of their own. Whoever opens the link first can do that, so ask
+whether it worked. The email address isn't stored.
 
-A device stays signed in for a year.
+A device stays signed in until it hasn't been used for 90 days.
 
-**6. The firewall.** It starts by only writing down what it would block. After a few days of normal use, look at
+**7. The firewall.** It starts by only writing down what it would block. After a few days of normal use, look at
 `docker compose logs web`. If nothing of your own shows up there, set `PORTAL_WAF=On` in `.env` and run
 `docker compose up -d`.
 
 ## What viewers can do
 
 * **Two-step login**, under **Account**, with any authenticator app (TOTP). Signing in on a new device then takes a code
-  from the app after the password. Eight recovery codes help when the phone is lost. It is each viewer's choice.
+  from the app after the password. Eight recovery codes help when the phone is lost. Only an admin has to use it.
+  Viewers can change their password there too.
 * **Wrong bird?** marks the visit on the station's Review page, with their note.
 * **Remove** deletes a visit from the portal for everybody, for example when a person is in the picture. The station
   keeps its own copy and doesn't send that visit again.
@@ -129,8 +130,9 @@ A device stays signed in for a year.
 | To | In the `portal` folder on the server |
 |---|---|
 | Update | `git pull && docker compose build --pull && docker compose up -d` |
-| See who has a login | `docker compose exec portal python -m birdportal viewers` |
-| Reset a forgotten password | invite them again with the same name; once used, it signs out their other devices |
+| See who has a login | the People page, or `docker compose exec portal python -m birdportal viewers` |
+| Invite without the page | `… python -m birdportal invite "Robin"` prints an invitation |
+| Reset a forgotten password | invite them again with the same name; once used, it signs out their other devices. For an admin, `… python -m birdportal invite` |
 | Help with a lost phone and no recovery codes | `… python -m birdportal no-two-step "Robin"`, once you are sure it is them |
 | Sign out a lost phone | `… python -m birdportal signout "Robin"` |
 | Remove a login | `… python -m birdportal remove "Robin"` |
@@ -145,8 +147,11 @@ days are sent again.
 ## Good to know
 
 * Whoever controls the server can see what is on it, including the provider. Files aren't encrypted on its disk.
-* Wrong passwords are limited per visitor and per name, and wrong codes per viewer.
-* The mail password is only given to the short-lived `invite` container. The site itself has neither it nor a way out.
+* Wrong passwords are limited per visitor and per name, and wrong codes per viewer. The limit per visitor needs the
+  `X-Forwarded-For` line of the nginx example above; Caddy, Traefik and Nginx Proxy Manager send it by themselves.
+* An admin types their password to open the People page, which closes after 15 minutes. Admins can only be made, reset
+  and removed on the server.
+* A viewer can remove at most 20 visits an hour.
 * With Cloudflare, set the address to **DNS only**. Through its proxy, Cloudflare sees the pictures and passwords, the
   limits count all visitors as a few, and pages can redirect to themselves (its "Flexible" mode).
 * The firewall is a second line of defence. Keeping the server and this portal up to date matters more.

@@ -2,8 +2,8 @@
 and UNSUB_PORTAL_KEY are set.
 
 The station always makes the connection; the portal has no way in here. What goes out is what the kids' page shows
-(main.public_where), and of that only the feeder's date and time, the species, one picture and the clip, under a random
-id. The picture is re-saved and the clip copied without its metadata, and without sound unless UNSUB_PORTAL_SOUND is
+(main.public_where), and of that only the date and time, the species, the feeder's name when there are several, one picture
+and the clip, under a random id. The picture is re-saved and the clip copied without its metadata, and without sound unless UNSUB_PORTAL_SOUND is
 on: people talk near feeders. Camera ids, serial numbers and Vicohome's guesses stay here.
 
 A corrected bird or a longer clip is sent again, and a visit that is excluded or relabelled Empty is taken off the
@@ -173,12 +173,14 @@ class Portal:
     def collect(self) -> None:
         """What viewers said. "Wrong bird?" flags the visit for Review; a removed one is never sent again."""
         items = self.answer(self.call("GET", "feedback"), "feedback")
+        # One that doesn't fit is skipped: it mustn't stop the visits.
+        items = [f for f in items if isinstance(f, dict) and type(f.get("id")) is int] if isinstance(items, list) else []
         for f in items:
-            r = self.db.one("SELECT trace_id FROM portal_visits WHERE id=?", str(f["visit"]))
-            if r and f["kind"] == "wrong":
-                note = " ".join(str(f["note"]).split())[:80]
+            r = self.db.one("SELECT trace_id FROM portal_visits WHERE id=?", str(f.get("visit")))
+            if r and f.get("kind") == "wrong":
+                note = " ".join(str(f.get("note") or "").split())[:80]
                 self.db.set_visit(r["trace_id"], flagged=time.time(), flag_note=note or None)
-            elif r and f["kind"] == "remove":
+            elif r and f.get("kind") == "remove":
                 with self.db.tx() as c:
                     c.execute("UPDATE portal_visits SET state='removed' WHERE trace_id=?", (r["trace_id"],))
         if items:

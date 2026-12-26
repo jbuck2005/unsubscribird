@@ -1,0 +1,43 @@
+{% extends "_base.html" %}{% import "_brand.html" as brand %}
+{% block body %}
+<main class="door">
+  <img src="/shared/brand/mark-192.png" alt="">
+  <h1>{{ brand.wordmark(site) }}</h1>
+  <h2>People</h2>
+  {% if locked %}
+  <form method="post" action="/people/open">
+    <label>Your password <input type="password" name="password" autocomplete="current-password" maxlength="200" required autofocus></label>
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    <button>Open</button>
+  </form>
+  {% else %}
+  <form method="post" action="/people/invite">
+    <label>Name <input name="person" value="{{ person or '' }}" autocomplete="off" maxlength="40" required></label>
+    <label>Their email address (optional) <input type="email" name="email" autocomplete="off" maxlength="200"></label>
+    <p class="hint">It only goes into the message, and isn't kept. For a forgotten password, invite them again with the same name.</p>
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    <button>Make an invitation</button>
+  </form>
+  <ul class="people">
+    {% for p in people %}
+    <li><b>{{ p.person }}</b>{% if p.admin %} (admin){% endif %}
+      <span>Username {{ p.name }} · {{ p.devices }} device{{ "" if p.devices == 1 else "s" }} · two-step login {{ "on" if p.two_step else "off" }}</span>
+      {% if not p.admin %}<details><summary>Change</summary>
+        <form method="post" action="/people/change"><input type="hidden" name="person" value="{{ p.person }}">
+          <button name="what" value="signout">Sign out their devices</button>
+          {% if p.two_step %}<button name="what" value="no-two-step">Turn off two-step login</button>{% endif %}
+          <button name="what" value="remove">Remove this login</button>
+        </form></details>{% endif %}</li>
+    {% endfor %}
+    {% for i in invites %}
+    <li><b>{{ i.person }}</b><span>Invited, not used yet</span>
+      {% if not i.admin %}<details><summary>Change</summary>
+        <form method="post" action="/people/change"><input type="hidden" name="person" value="{{ i.person }}">
+          <button name="what" value="withdraw">Withdraw the invitation</button>
+        </form></details>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <a class="go plain" href="/">Show me the birds</a>
+</main>
+{% endblock %}

@@ -22,6 +22,7 @@
   </form>
   <p class="hint"><a href="/account">Not now</a></p>
   {% else %}
+  {% if done %}<p role="status">{{ done }}</p>{% endif %}
   <h2>Two-step login is {{ "on" if on else "off" }}</h2>
   <p>{% if on %}On a new device, you're asked for a code from your authenticator app after your password.
     {% else %}Recommended. A new device then also needs a code from an app on your phone, so a stolen password isn't enough.
@@ -32,6 +33,16 @@
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
     <button>{{ "Turn off" if on else "Set it up" }}</button>
   </form>
+  <details><summary>Change your password</summary>
+    <form method="post" action="/account/password">
+      <input type="hidden" name="username" value="{{ viewer }}" autocomplete="username">
+      <label>Password now <input type="password" name="password" autocomplete="current-password" maxlength="200" required></label>
+      <label>New password <input type="password" name="fresh" autocomplete="new-password" minlength="{{ least }}" maxlength="200" required></label>
+      <label>The new one again <input type="password" name="again" autocomplete="new-password" minlength="{{ least }}" maxlength="200" required></label>
+      <button>Change it</button>
+    </form>
+  </details>
+  {% if admin and on %}<a class="go plain" href="/people">People</a>{% endif %}
   <a class="go plain" href="/">Show me the birds</a>
   {% endif %}
 </main>
