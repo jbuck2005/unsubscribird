@@ -5,6 +5,12 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-25: Every bird in every frame
+
+- What: a visit only got one species because its frames were averaged. Now each animal in each kept frame is named on its own. A second species seen in two frames counts; one clear in a single frame is only suggested. Review comes with the frame tags or Also seen filled in, and one press takes a wrong one off.
+- Status: merged into edge (#92). 337 tests pass. I set the rules on labelled visits. Not proven in normal running yet, and two species in the same frame is the least proven part. Old visits keep their result.
+- Next: watch how often the suggestions are right.
+
 ## 2026-12-25: Two stations side by side, each with its own feeders
 
 - What: `UNSUB_FEEDERS` picks which feeders a station collects. The MQTT client id and login cookie follow `UNSUB_HA_ID`, so two stations no longer disconnect each other or log each other out. The README has a "Two stations" section.
