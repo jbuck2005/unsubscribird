@@ -13,6 +13,19 @@ updates:
     groups:
       python:
         patterns: ["*"]
+  - package-ecosystem: pip
+    directory: /portal
+    target-branch: edge
+    schedule:
+      interval: monthly
+    groups:
+      python:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directories: [/portal, /portal/web]
+    target-branch: edge
+    schedule:
+      interval: monthly
   - package-ecosystem: docker
     directory: /app
     target-branch: edge

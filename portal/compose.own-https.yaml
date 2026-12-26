@@ -1,0 +1,10 @@
+# Added to compose.yaml when nothing else uses ports 80 and 443: the portal then gets its own certificate.
+#   COMPOSE_FILE=compose.yaml:compose.own-https.yaml   in .env
+services:
+  web:
+    command: [caddy, run, --config, /etc/caddy/own-https.caddy, --adapter, caddyfile]
+    ports: !override ["80:80", "443:443", "443:443/udp"]
+    tmpfs: !override [/tmp, /config]
+    volumes: ["certificates:/data"]
+volumes:
+  certificates:

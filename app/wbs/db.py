@@ -149,6 +149,11 @@ class DB:
             ecols = {r[1] for r in c.execute("PRAGMA table_info(embeddings)")}
             if "version" not in ecols:   # 0.9: version 2 adds a bird-crop view
                 c.execute("ALTER TABLE embeddings ADD COLUMN version INTEGER NOT NULL DEFAULT 1")
+            # 0.32: visits sent to the viewing portal (portal.py). id = its random name there; state: new, sent, refused
+            # (tried again when it changes), or removed (by a viewer or the portal's age limit: never sent again).
+            c.execute("""CREATE TABLE IF NOT EXISTS portal_visits (
+                trace_id TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, portal TEXT NOT NULL, digest TEXT NOT NULL,
+                state TEXT NOT NULL)""")
             c.execute("""CREATE TABLE IF NOT EXISTS prefs (
                 key TEXT PRIMARY KEY, value TEXT NOT NULL, updated REAL NOT NULL)""")
             vcols = {r[1] for r in c.execute("PRAGMA table_info(visits)")}

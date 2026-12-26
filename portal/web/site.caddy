@@ -1,0 +1,35 @@
+(site) {
+	coraza_waf {
+		load_owasp_crs
+		directives `
+			Include @coraza.conf-recommended
+			SecRuleEngine {$PORTAL_WAF:DetectionOnly}
+			SecRequestBodyInMemoryLimit 65536
+			SecRequestBodyLimit 65536
+			SecRequestBodyNoFilesLimit 65536
+			SecResponseBodyAccess Off
+			SecAuditEngine Off
+			# The station's uploads: Coraza would hold a whole clip in memory. Their address and headers are still
+			# checked, and the portal checks the key, the size and the kind of file itself.
+			SecRule REQUEST_FILENAME "@beginsWith /api/station/" "id:1000,phase:1,pass,nolog,ctl:requestBodyAccess=Off,setvar:'tx.allowed_methods=|GET| |POST| |PUT| |DELETE|',setvar:'tx.allowed_request_content_type=|application/json| |image/jpeg| |video/mp4|'"
+			Include @crs-setup.conf.example
+			Include @owasp_crs/*.conf
+			# A good password looks like an attack to these rules, and a match would be written to the log.
+			SecRuleUpdateTargetByTag "OWASP_CRS" "!ARGS:password"
+			SecRuleUpdateTargetByTag "OWASP_CRS" "!ARGS:token"
+		`
+	}
+	@station path /api/station/*
+	request_body @station {
+		max_size {$PORTAL_MAX_CLIP_MB:100}MB
+	}
+	@others not path /api/station/*
+	request_body @others {
+		max_size 64KB
+	}
+	encode zstd gzip
+	reverse_proxy portal:8000 {
+		# Over whatever the visitor sent: the sign-in limits count by it.
+		header_up X-Real-IP {client_ip}
+	}
+}

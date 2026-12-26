@@ -1,0 +1,45 @@
+# The bird portal behind a web server that already has the web ports. Setup: portal/README.md.
+# Everything of your own goes in .env, not here.
+name: birdportal
+services:
+  web:        # the firewall: the only way in
+    build: ./web
+    restart: unless-stopped
+    environment: &settings
+      PORTAL_ADDRESS: ${PORTAL_ADDRESS:?set it in .env, e.g. birds.example.org}
+      PORTAL_NAME: ${PORTAL_NAME:-un-subscribird}
+      PORTAL_KEEP_DAYS: ${PORTAL_KEEP_DAYS:-365}
+      PORTAL_MAX_GB: ${PORTAL_MAX_GB:-20}
+      PORTAL_MAX_CLIP_MB: ${PORTAL_MAX_CLIP_MB:-100}
+      PORTAL_WAF: ${PORTAL_WAF:-DetectionOnly}
+    ports:
+      - "127.0.0.1:${PORTAL_PORT:-8096}:8080"     # this computer only: the web server in front reaches it, nobody else
+    networks: [front, inside]
+    depends_on: [portal]
+    read_only: true
+    tmpfs: [/tmp, /config, /data]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    logging: &logging {driver: json-file, options: {max-size: 5m, max-file: "2"}}
+  portal:
+    build:
+      context: ..
+      dockerfile: portal/Dockerfile
+    restart: unless-stopped
+    environment: *settings
+    volumes: ["data:/data"]
+    networks: [inside]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    logging: *logging
+networks:
+  front:
+  inside:
+    internal: true     # the portal itself can't reach the internet, and the internet can't reach it
+volumes:
+  data:

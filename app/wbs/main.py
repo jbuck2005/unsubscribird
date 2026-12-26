@@ -38,6 +38,7 @@ from .detect import Detector
 from .embed import EmbedWorker, Embedder
 from .health import DeepHealth
 from .prefs import Prefs
+from .portal import Portal
 from .prelabel import Prelabeler, consensus
 from .recognition import Recognizer
 from .retention import Retention
@@ -60,6 +61,7 @@ trainer = Trainer(db, embed_worker, settings.data_dir / "models")
 recognizer = Recognizer(settings, db, collector.publish, canonical=lambda n: canonical(n, species_index()))
 retention = Retention(settings, db)
 triage = Triage(settings, db)
+portal = Portal(settings, db, recognizer.best_frame, lambda: public_where())
 weather = patterns.WeatherSampler(settings, db, settings.ha_api_url, settings.ha_token)
 bakeoff = Bakeoff(db, prelabeler.lm, prelabeler, settings.image_dir, lambda n: canonical(n, species_index()))
 if settings.ha_publish:
@@ -83,6 +85,7 @@ async def lifespan(app: FastAPI):
     if settings.embed_enabled:
         trainer.start_scheduler(settings)
     weather.start()
+    portal.start()
     if OLD_NAMES_USED:
         LOG.warning("Rename these settings in your .env (WBS_ is now UNSUB_; the old names still work for now): %s",
                     ", ".join(sorted(OLD_NAMES_USED)))
@@ -95,6 +98,7 @@ async def lifespan(app: FastAPI):
     retention.stop.set()
     triage.stop.set()
     weather.stop.set()
+    portal.stop.set()
 
 
 app = FastAPI(title="un-subscribird", version=__version__, lifespan=lifespan)
@@ -1480,6 +1484,7 @@ def api_stats():
         disk = None
     return {"version": version_label, "visits": counts, **({"feeders": by_feeder} if by_feeder else {}),
             **({"chosen_feeders": chosen} if (chosen := feeders.choice(db, collector.wanted)) else {}),
+            **({"portal": portal.stats} if settings.portal_url else {}),
             "labelled_visits": labelled, "labelled_frames": frames,
             "excluded_visits": excluded, "count_only_visits": count_only,
             "by_species": by_species,

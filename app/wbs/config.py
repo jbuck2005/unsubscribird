@@ -101,6 +101,10 @@ class Settings:
     ebird_state: str = field(default_factory=lambda: _env("UNSUB_EBIRD_STATE", "ON"))
     ebird_country: str = field(default_factory=lambda: _env("UNSUB_EBIRD_COUNTRY", "CA"))
     ebird_protocol: str = field(default_factory=lambda: _env("UNSUB_EBIRD_PROTOCOL", "stationary"))
+    # The viewing portal on a rented server (portal.py). Off while the address is empty.
+    portal_url: str = field(default_factory=lambda: _env("UNSUB_PORTAL_URL").rstrip("/"))
+    portal_key: str = field(default_factory=lambda: _env("UNSUB_PORTAL_KEY"))
+    portal_sound: bool = field(default_factory=lambda: _env("UNSUB_PORTAL_SOUND", "false").lower() in ("1", "true", "yes"))
     # The camera wakes up dark (or washed out) for ~1.5 s: clips shown to people skip this many seconds.
     # The original clip.mp4 is kept untouched for the frame picker and training. 0 turns trimming off.
     kids_sort: str = field(default_factory=lambda: _env("UNSUB_KIDS_SORT", "new"))

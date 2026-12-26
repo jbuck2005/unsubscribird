@@ -1,0 +1,41 @@
+{% extends "_base.html" %}{% import "_brand.html" as brand %}
+{% block body %}
+<header class="kids-head">
+  <div class="title">
+    <img class="mark" src="/shared/brand/mark-192.png" alt="">
+    <div><h1>{{ brand.wordmark(site) }}</h1><p>Who came to the feeder?</p></div>
+  </div>
+  <form method="post" action="/logout"><button class="quiet" title="Signed in as {{ viewer }}">Sign out</button></form>
+</header>
+<nav class="kids-bar">
+  <div class="day">
+    <button id="before" aria-label="Earlier day">◀</button>
+    <span id="day-label"></span>
+    <button id="after" aria-label="Later day">▶</button>
+  </div>
+  <div class="sort" role="group" aria-label="View">
+    <button id="tab-days" class="on">Days</button><button id="tab-birds">All birds</button>
+  </div>
+</nav>
+<div id="chips" class="chips"></div>
+<main id="grid" class="grid"></main>
+<div id="empty" class="empty" hidden><div class="empty-bird">🐦</div><p>No birds here yet. New visits appear by themselves.</p></div>
+<p id="problem" class="error" role="alert" hidden></p>
+<div id="viewer" class="viewer" role="dialog" aria-modal="true" aria-label="Clip" hidden>
+  <button class="close" id="v-close" aria-label="Close">✕</button>
+  <button class="nav prev" id="v-prev" aria-label="Previous">◀</button>
+  <figure>
+    <video id="v-video" controls playsinline autoplay></video>
+    <img id="v-photo" alt="" hidden>
+    <figcaption><span id="v-name"></span> <span id="v-time"></span></figcaption>
+    <div class="v-tools"><button id="v-wrong">⚑ Wrong bird?</button><button id="v-remove">Remove</button></div>
+    <form id="v-form" class="v-flag" hidden>
+      <label id="v-ask"></label><input id="v-note" maxlength="80" aria-labelledby="v-ask">
+      <button id="v-send"></button> <button type="button" id="v-cancel">Cancel</button>
+    </form>
+    <p id="v-msg" class="v-flag-msg" role="status" hidden></p>
+  </figure>
+  <button class="nav next" id="v-next" aria-label="Next">▶</button>
+</div>
+<script src="/static/portal.js"></script>
+{% endblock %}
