@@ -5,7 +5,10 @@
     <img class="mark" src="/shared/brand/mark-192.png" alt="">
     <div><h1>{{ brand.wordmark(site) }}</h1><p>Who came to the feeder?</p></div>
   </div>
-  <form method="post" action="/logout"><button class="quiet" title="Signed in as {{ viewer }}">Sign out</button></form>
+  <div class="me">
+    <a class="quiet" href="/account" title="Signed in as {{ viewer }}">Account</a>
+    <form method="post" action="/logout"><button class="quiet">Sign out</button></form>
+  </div>
 </header>
 <nav class="kids-bar">
   <div class="day">

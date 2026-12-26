@@ -16,7 +16,7 @@
 			Include @owasp_crs/*.conf
 			# A good password looks like an attack to these rules, and a match would be written to the log.
 			SecRuleUpdateTargetByTag "OWASP_CRS" "!ARGS:password"
-			SecRuleUpdateTargetByTag "OWASP_CRS" "!ARGS:token"
+			SecRuleUpdateTargetByTag "OWASP_CRS" "!ARGS:again"
 		`
 	}
 	@station path /api/station/*
