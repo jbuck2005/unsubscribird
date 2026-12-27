@@ -4,7 +4,7 @@
   <img src="/shared/brand/mark-192.png" alt="">
   <h1>{{ brand.wordmark(site) }}</h1>
   <form method="post" action="/login">
-    <label>Username <input name="name" value="{{ name or '' }}" autocomplete="username" autocapitalize="none" maxlength="80" required></label>
+    <label>Username <input id="username" name="name" value="{{ name or '' }}" autocomplete="username" autocapitalize="none" maxlength="80" required></label>
     <label>Password <input type="password" name="password" autocomplete="current-password" maxlength="200" required></label>
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
     <button>Sign in</button>

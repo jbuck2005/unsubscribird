@@ -27,16 +27,17 @@
   <p>{% if on %}On a new device, you're asked for a code from your authenticator app after your password.
     {% else %}Recommended. A new device then also needs a code from an app on your phone, so a stolen password isn't enough.
     This device stays signed in.{% endif %}</p>
+  {# The username is for password managers, to know whose password it is. They pass over type="hidden". #}
   <form method="post" action="/account/two-step{{ "/off" if on }}">
-    <input type="hidden" name="username" value="{{ viewer }}" autocomplete="username">
+    <input name="username" value="{{ viewer }}" autocomplete="username" readonly hidden>
     <label>Your password <input type="password" name="password" autocomplete="current-password" maxlength="200" required></label>
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
     <button>{{ "Turn off" if on else "Set it up" }}</button>
   </form>
   <details><summary>Change your password</summary>
     <form method="post" action="/account/password">
-      <input type="hidden" name="username" value="{{ viewer }}" autocomplete="username">
-      <label>Password now <input type="password" name="password" autocomplete="current-password" maxlength="200" required></label>
+      <input name="username" value="{{ viewer }}" autocomplete="username" readonly hidden>
+      <label>Current password <input type="password" name="password" autocomplete="current-password" maxlength="200" required></label>
       <label>New password <input type="password" name="fresh" autocomplete="new-password" minlength="{{ least }}" maxlength="200" required></label>
       <label>The new one again <input type="password" name="again" autocomplete="new-password" minlength="{{ least }}" maxlength="200" required></label>
       <button>Change it</button>

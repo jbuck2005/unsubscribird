@@ -362,7 +362,7 @@ def people(request: Request, status: int = 200, **more):
 
 
 def locked(request: Request, status: int = 200, **more):
-    return page(request, "people.html", status, locked=True, **more)
+    return page(request, "people.html", status, locked=True, viewer=request.state.viewer["name"], **more)
 
 
 def not_admin(request: Request):
