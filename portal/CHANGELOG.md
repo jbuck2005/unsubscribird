@@ -5,7 +5,7 @@ story of each is in [`RELEASES.md`](RELEASES.md).
 
 ## 0.1.0
 
-The first version. It needs a station newer than 0.31.0.
+The first version. It needs a station of version 0.32.0 or newer.
 
 * **A page per day** with each visit's picture and clip, and a list of all birds so far. Every page, picture and clip
   needs a login.

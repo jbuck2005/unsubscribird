@@ -271,7 +271,7 @@ curl -s -o /dev/null -w '%{http_code}\n' 'https://birds.example.org/login?x=%3Cs
 
 * **📖 opens the collection book**, the same one as on the station: a sticker for every bird found this year, blanks for
   the ones still to find, and the years before. A sticker opens the bird's first visit on the portal, if it is there. The
-  📖 appears once the station has sent the book, which takes a station newer than 0.31.0.
+  📖 appears once the station has sent the book, which takes a station of version 0.32.0 or newer.
 * **🖼 chooses a bird's picture**, in the book and on the bird's card, from the pictures of its visits on the portal. It
   counts for everybody and on the station too, which cuts the bird out of it within a minute or so. **Automatic** lets
   the station pick again. Pictures of visits that aren't on the portal can only be chosen on the station.
