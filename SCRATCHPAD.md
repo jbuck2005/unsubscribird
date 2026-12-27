@@ -5,6 +5,14 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-27: Five small hardening changes
+
+**Changed:** `dev/audit-lows`. On the station, Human (h) on Review saves at once, Log out is a button, and a portrait fetched with a login is kept by the browser only. On the portal, the station's right key always gets in, the sign-in check uses the routed path, and starlette is pinned.
+**Checked:** 434 tests pass. Log out and Human (h) work in Chromium on a local station with made-up visits. Not on the station or the portal yet.
+**Next:** Merged into edge (#113). Then try Log out and Human (h) on the station, and update the portal.
+
+---
+
 ## 2026-12-27: Pages only get a rough place
 
 **Changed:** `dev/station-rough-place`. The pages had my latitude and longitude as typed in Settings, for light and dark by sunrise and sunset. They now get them to the nearest 2 degrees. The theme still follows the sun, a few minutes off at most here.
