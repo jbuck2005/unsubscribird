@@ -264,8 +264,10 @@ login are marked `Cache-Control: private, no-store`; the public counts are kept 
 `UNSUB_PUBLIC_CACHE_SECONDS` (default 5, 0 = off), so a new visit can take that long to show. The app answers only to `UNSUB_HOST`, `UNSUB_PUBLIC_URL`'s host, localhost and `UNSUB_ALLOWED_HOSTS`. Old links redirect
 (`/?visit=` to `/admin?visit=`, `/gallery` to the kids' page, `/dataset` and so on to `/admin/...`).
 
-All pages are light from sunrise to sunset at `UNSUB_LAT`/`UNSUB_LON` (default Ottawa) and dark otherwise, worked out in
-the browser. The ☀️/🌙 button cycles Auto, Light and Dark, remembered per device.
+All pages are light from sunrise to sunset near `UNSUB_LAT`/`UNSUB_LON` (default Ottawa) and dark otherwise, worked out
+in the browser. The pages only get that place to the nearest 2 degrees, an area some 200 km across, so the change can
+be up to a quarter of an hour off, and more in the far north. The ☀️/🌙 button cycles Auto, Light and Dark, remembered
+per device.
 
 ## HTTPS and running under a path
 
