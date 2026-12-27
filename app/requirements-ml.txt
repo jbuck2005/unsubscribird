@@ -1,4 +1,4 @@
-# BioCLIP 2 feature extraction (CPU). torch comes from the CPU-only index (see Dockerfile).
+# BioCLIP 2 feature extraction (CPU). The Dockerfile installs torch and torchvision at these versions from the CPU-only index.
 torch==2.16.0
 torchvision==0.29.2
 open_clip_torch==4.3.0
