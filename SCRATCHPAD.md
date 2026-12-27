@@ -5,6 +5,14 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-27: Checked every login page with password managers
+
+**Changed:** `dev/password-manager-fields`. When I change my password on the portal, password managers now know which login to update: the username was in a hidden-type field, which they pass over. The People page's password prompt has the username too, and "Password now" is "Current password". The station's login was fine as it is.
+**Checked:** 427 tests pass. Firefox's own password manager offers to update the right login, where it offered a nameless new one before. Bitwarden's published rules accept every page in Firefox and Chromium. Not proven yet: the Bitwarden extension itself on these pages, and Chrome's own password manager.
+**Next:** Merged into edge (#104). Update the portal, then change a password once with Bitwarden.
+
+---
+
 ## 2026-12-27: Let Bitwarden offer the portal's sign-in code
 
 **Changed:** `dev/portal-code-autofill`. Firefox hides `autocomplete="one-time-code"` from extensions, so Bitwarden saw the portal's code field as plain text. The code fields now have the id `totp`, which Bitwarden knows.
