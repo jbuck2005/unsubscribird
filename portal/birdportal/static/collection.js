@@ -1,8 +1,5 @@
 "use strict";
-// The collection book: a sticker for every bird found that year, and blanks for the ones still to find.
-const $ = (id) => document.getElementById(id);
-// Everything from the server goes in as text, never as HTML.
-const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+// The collection book: a sticker for every bird found that year, and blanks for the ones still to find. Uses common.js.
 const start = new URLSearchParams(location.hash.slice(1));
 let pages = [], year = Number(start.get("year")), feeder = start.get("feeder");      // feeder null: all of them
 
@@ -11,7 +8,10 @@ const day = (d) => { const [y, m, n] = d.split("-").map(Number); return new Date
 function sticker(b) {
   const inside = [b.picture ? el("img", { src: b.picture, alt: "", loading: "lazy" }) : el("div", { className: "q", textContent: "🐦" }),
     el("div", { className: "name", textContent: b.species }),
-    el("div", { className: "when", textContent: `First seen ${day(b.first)} · ${b.visits} visit${b.visits === 1 ? "" : "s"}` })];
+    el("div", { className: "when", textContent: `First seen ${day(b.first)} · ${visits(b.visits)}` })];
+  if (b.can_choose) inside.unshift(el("button", { className: "pick-btn", textContent: "🖼", title: "Choose this bird's picture",
+    ariaLabel: `Choose ${b.species}'s picture`,
+    onclick: (e) => { e.preventDefault(); picker.open(b.species, load); } }));       // the button sits on the sticker's link
   // A link to its first visit here. Older ones may be only in the book.
   return b.day ? el("a", { className: "sticker", href: "/#" + new URLSearchParams({ day: b.day, species: b.species }) }, ...inside)
     : el("div", { className: "sticker" }, ...inside);
@@ -51,12 +51,7 @@ function draw() {
   $("book").replaceChildren(...(stickers.length ? stickers : [el("p", { className: "empty", textContent: "No birds yet." })]));
 }
 
-(async () => {
-  try {
-    const r = await fetch("/api/book");
-    if (r.status === 401) { location.href = "/login"; return; }
-    if (!r.ok) throw new Error();
-    pages = (await r.json()).pages;
-    draw();
-  } catch { $("problem").textContent = "That didn't work. Try again."; $("problem").hidden = false; }
-})();
+async function load() {
+  try { pages = (await api("/api/book")).pages; problem(); draw(); } catch (err) { problem(err); }
+}
+load();

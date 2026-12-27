@@ -5,6 +5,7 @@
     <img class="mark" src="/shared/brand/mark-192.png" alt="">
     <div><h1>{{ brand.wordmark(site) }}</h1><p id="subtitle">Our bird collection</p></div>
   </div>
+  <div class="head-tools"><button id="theme-toggle" class="theme-toggle" aria-label="Light or dark"></button></div>
 </header>
 <nav class="kids-bar">
   <a class="back" href="/">◀ Birds by day</a>
@@ -17,5 +18,7 @@
 <div id="feeders" class="chips" role="group" aria-label="Feeder"></div>
 <main id="book" class="book"></main>
 <p id="problem" class="error" role="alert" hidden></p>
+{% include "_picker.html" %}
+<script src="/static/common.js"></script>
 <script src="/static/collection.js"></script>
 {% endblock %}

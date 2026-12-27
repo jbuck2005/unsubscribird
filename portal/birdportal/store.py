@@ -33,6 +33,7 @@ MAX_PASSWORD = 200
 RECOVERY_CODES = 8
 READABLE = "abcdefghjkmnpqrstuvwxyz23456789"     # no 0/o or 1/l/i: people type these
 MIN_FREE_BYTES = 1_000_000_000      # stop taking uploads when the disk has less than this left
+DEFAULT_NAME = "un-subscribird"
 VISIT_ID = re.compile(r"[0-9a-f]{32}")
 KINDS = {"jpg": "image/jpeg", "mp4": "video/mp4"}
 
@@ -53,6 +54,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS feedback (
     id INTEGER PRIMARY KEY, visit TEXT NOT NULL, kind TEXT NOT NULL, note TEXT NOT NULL, created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS book (id INTEGER PRIMARY KEY CHECK (id = 1), digest TEXT NOT NULL, pages TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS extras (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);     -- sent with the book
 CREATE TABLE IF NOT EXISTS steps (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, ref TEXT NOT NULL, expires REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS tries (id INTEGER PRIMARY KEY, who TEXT NOT NULL, at REAL NOT NULL);     -- for the limits
 CREATE INDEX IF NOT EXISTS tries_who ON tries(who);
@@ -427,6 +429,8 @@ class Store:
             used -= sum(f.stat().st_size for k in KINDS if (f := self.file(r["id"], k)).exists())
             self.drop_visit(r["id"], for_good=True)
             by_size += 1
+        if old or by_size:
+            self.drop_choices()
         known = {r["id"] for r in self.all("SELECT id FROM visits")}
         for f in self.media.iterdir():
             if f.name.split(".")[0] not in known and f.stat().st_mtime < now - DAY:
@@ -440,6 +444,7 @@ class Store:
             c.execute("DELETE FROM visits")
             c.execute("DELETE FROM feedback")
             c.execute("DELETE FROM book")
+            c.execute("DELETE FROM extras")
             c.execute("INSERT OR REPLACE INTO meta VALUES ('book_from', ?)", (str(time.time()),))    # it starts empty too
         self.wipe()
 
@@ -460,8 +465,38 @@ class Store:
             raise ValueError("bad picture name")
         return self.pictures / f"{name}.jpg"
 
+    def extras(self) -> dict[str, Any]:
+        """What the station sends with the book: its site's name, the birds' cards, the species list, the weather, and
+        the frames to choose a bird's picture from. Empty for an older station."""
+        r = self.one("SELECT data FROM extras")
+        return json.loads(r["data"]) if r else {}
+
+    def choices(self) -> list[dict[str, Any]]:
+        return self.extras().get("choices", [])
+
+    def site(self, name: str) -> str:
+        """The site's name: the one from PORTAL_NAME (`name`), or the station's while that is the default."""
+        return name if name != DEFAULT_NAME else self.extras().get("site") or name
+
+    def choose_picture(self, species: str, choice: dict[str, Any] | None) -> None:
+        """Kept until the station collects it; only the last choice for a bird counts."""
+        note = json.dumps({"species": species, "frame": choice and choice["frame"]})
+        with self.tx() as c:
+            c.execute("BEGIN IMMEDIATE")
+            for r in c.execute("SELECT id, note FROM feedback WHERE kind='picture'").fetchall():
+                if json.loads(r["note"])["species"] == species:
+                    c.execute("DELETE FROM feedback WHERE id=?", (r["id"],))
+            c.execute("INSERT INTO feedback(visit, kind, note, created) VALUES (?,'picture',?,?)",
+                      (choice["visit"] if choice else "", note, time.time()))
+
+    def chosen(self) -> dict[str, int | None]:
+        """The choices the station hasn't collected yet: the frame per species, None for the station's own pick."""
+        notes = [json.loads(r["note"]) for r in self.all("SELECT note FROM feedback WHERE kind='picture'")]
+        return {n["species"]: n["frame"] for n in notes}
+
     def book_pictures(self) -> set[str]:
-        return {b["picture"] for p in self.book()[1] for b in p["found"] if b["picture"]}
+        return {b["picture"] for p in self.book()[1] for b in p["found"] if b["picture"]} | \
+            {c["picture"] for c in self.choices()}
 
     def missing_pictures(self) -> list[str]:
         return sorted(n for n in self.book_pictures() if not self.picture(n).exists())
@@ -472,20 +507,41 @@ class Store:
                 b["picture"] = None
         return json.dumps(pages)
 
-    def put_book(self, digest: str, pages: list[dict[str, Any]]) -> None:
+    @staticmethod
+    def _prune_choices(c: sqlite3.Connection) -> None:
+        """Frames are there to choose from only while their visit is."""
+        if r := c.execute("SELECT data FROM extras").fetchone():
+            data, there = json.loads(r["data"]), {v["id"] for v in c.execute("SELECT id FROM visits")}
+            left = [x for x in data["choices"] if x["visit"] in there]
+            if len(left) < len(data["choices"]):
+                c.execute("UPDATE extras SET data=?", (json.dumps(data | {"choices": left}),))
+
+    def put_book(self, digest: str, pages: list[dict[str, Any]], extras: dict[str, Any] | None = None) -> None:
         with self.tx() as c:
             c.execute("BEGIN IMMEDIATE")
             # Removed here, and the station hasn't heard yet.
             removed = {r["visit"] for r in c.execute("SELECT visit FROM feedback WHERE kind='remove'")}
             c.execute("INSERT OR REPLACE INTO book VALUES (1,?,?)", (digest, self._without(pages, removed)))
+            c.execute("DELETE FROM extras")
+            if extras:
+                c.execute("INSERT INTO extras VALUES (1,?)", (json.dumps(extras),))
+                self._prune_choices(c)
         self.drop_pictures()
 
     def unbook(self, visit: str) -> None:
-        """Take the picture of a removed visit out of the book. The station then sends the book without that visit."""
+        """Take the pictures of a removed visit out of the book. The station then sends the book without that visit."""
         with self.tx() as c:
             c.execute("BEGIN IMMEDIATE")
             if r := c.execute("SELECT pages FROM book").fetchone():
                 c.execute("UPDATE book SET pages=?", (self._without(json.loads(r["pages"]), {visit}),))
+            c.execute("DELETE FROM feedback WHERE kind='picture' AND visit=?", (visit,))
+            self._prune_choices(c)
+        self.drop_pictures()
+
+    def drop_choices(self) -> None:
+        with self.tx() as c:
+            c.execute("BEGIN IMMEDIATE")
+            self._prune_choices(c)
         self.drop_pictures()
 
     def drop_pictures(self) -> None:
@@ -501,7 +557,7 @@ class Store:
         clips or collection book: the station has those. No sign-ins and open invites either, so an old copy brings none back."""
         with closing(sqlite3.connect(":memory:")) as copy:
             self.conn().backup(copy)
-            for table in ("visits", "book", "feedback", "sessions", "steps", "invites", "tries"):
+            for table in ("visits", "book", "extras", "feedback", "sessions", "steps", "invites", "tries"):
                 copy.execute(f"DELETE FROM {table}")
             copy.execute("DELETE FROM meta WHERE key='portal_id'")   # restored, it is a new portal to the station
             copy.commit()

@@ -45,7 +45,7 @@ jobs:
           expect 200 -H "Authorization: Bearer $key" "$at/api/station/hello"
           # The collection book and a picture in it
           pic=$(printf 'a%.0s' {1..32}); printf '\xff\xd8\xff\xe0 a picture' > /tmp/pic.jpg
-          printf '{"digest":"%s","pages":[{"year":2026,"found":[{"species":"Steller'"'"'s Jay","first":"2026-01-31","visits":2,"picture":"%s"}],"to_find":["Blue Jay"]}]}' "$pic$pic" "$pic" > /tmp/book.json
+          printf '{"digest":"%s","pages":[{"year":2026,"found":[{"species":"Steller'"'"'s Jay","first":"2026-01-31","visits":2,"picture":"%s"}],"to_find":["Blue Jay"]}],"extras":{"species":[{"name":"Steller'"'"'s Jay"}],"choices":[]}}' "$pic$pic" "$pic" > /tmp/book.json
           expect 200 -X PUT -H "Authorization: Bearer $key" -H "Content-Type: application/json" --data-binary @/tmp/book.json "$at/api/station/book"
           expect 200 -X PUT -H "Authorization: Bearer $key" -H "Content-Type: image/jpeg" --data-binary @/tmp/pic.jpg "$at/api/station/book/$pic"
           expect 303 "$at/collection"
@@ -70,5 +70,10 @@ jobs:
           docker compose exec -T portal python -m birdportal restore --yes < /tmp/backup
           expect 303 "${form[@]}" "name=robin" --data-urlencode "password=$own" "$at/login"
           expect 200 -H "Authorization: Bearer $key" "$at/api/station/hello"
+          # A signed-in viewer asks for a bird with an apostrophe in its name (404: there is no picture to choose here)
+          curl -s -o /dev/null -D /tmp/head -H "Host: birds.example.org" "${form[@]}" "name=robin" --data-urlencode "password=$own" "$at/login"
+          in=$(sed -n 's/^set-cookie: \(__Host-portal=[^;]*\).*/\1/Ip' /tmp/head)
+          expect 200 -H "Cookie: $in" "$at/api/pictures?species=Steller%27s+Jay"
+          expect 404 -H "Cookie: $in" -H "Origin: https://birds.example.org" -H "Content-Type: application/json" -d "{\"species\":\"Steller's Jay\",\"frame\":7}" "$at/api/pictures"
       - if: failure()
         run: docker compose logs --tail 100

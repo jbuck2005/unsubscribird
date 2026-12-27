@@ -17,6 +17,7 @@ first viewer.
 
 - **The birds of each day**, with pictures and clips, made for phones, and a list of all birds so far.
 - **The collection book**, as on the station: a sticker for every bird found, and blanks for the ones still to find.
+- **The birds' cards**, with their numbers and fun facts. Viewers can choose a bird's picture, for the station too.
 - **Private by design.** Every page, picture and clip needs a login. The station only makes outgoing connections, and
   sends named bird visits and the collection book, without camera details. Clips go without sound unless you turn it on.
 - **Invitations from the site.** An admin invites people from the People page, and each viewer chooses their own username

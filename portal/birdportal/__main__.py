@@ -39,7 +39,7 @@ def main(args: list[str]) -> int:
         case ["admin" | "invite" as what] if name:
             login, password = store.invite(name, admin=what == "admin")
             print(f"Send this to {name} in a way only they can read, or use it yourself:\n")
-            print(invitation.text(settings, name, login, password))
+            print(invitation.text(settings, store.site(settings.name), name, login, password))
         case ["viewers"]:
             for r in store.people():
                 print(f"{r['person']}: username {r['name']}, signed in on {r['devices']} device(s), "

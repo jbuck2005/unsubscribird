@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import secrets
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
@@ -43,6 +44,7 @@ EASY = {"password", "passwort", "motdepasse", "qwerty", "azerty", "letmein", "we
 PAGES = {"/", "/collection"}    # where somebody without a sign-in is sent to it, and a visit renews one
 OPEN = {"/login", "/setup", "/code", "/healthz", "/robots.txt"}
 TIDY_EVERY_S = 3600
+WEATHER_S = 1800                # an older temperature isn't shown
 HEADERS = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
                                "media-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; "
@@ -68,6 +70,7 @@ class Limit:
 store = Store(settings.data, settings.keep_days, settings.max_bytes)
 by_visitor, by_key, by_name = Limit("visitor", 10, 900), Limit("key", 10, 900), Limit("name", 30, 3600)
 by_code, by_flag, by_remove = Limit("code", 5, 900), Limit("flag", 60, 3600), Limit("remove", 20, 3600)
+by_picture = Limit("picture", 60, 3600)
 
 
 @asynccontextmanager
@@ -134,8 +137,12 @@ def busy(request: Request, _):
     return page(request, "login.html", 503, error="The site is busy. Wait a moment and try again.")
 
 
+def site_name() -> str:
+    return store.site(settings.name)
+
+
 def page(request: Request, template: str, status: int = 200, **more):
-    return templates.TemplateResponse(request, template, {"site": settings.name, **more}, status_code=status)
+    return templates.TemplateResponse(request, template, {"site": site_name(), **more}, status_code=status)
 
 
 @app.get("/healthz")
@@ -233,7 +240,7 @@ def setup(request: Request, name: Annotated[str, Form(max_length=80)] = "",
     elif password != again:
         error = "The two passwords aren't the same."
     else:
-        error = weak(password, name, invite["person"], settings.name, settings.address)
+        error = weak(password, name, invite["person"], site_name(), settings.address)
     if error:
         return own_login(request, invite, 400, name, error)
     try:
@@ -297,7 +304,7 @@ def new_password(request: Request, password: Annotated[str, Form(max_length=MAX_
                  again: Annotated[str, Form(max_length=MAX_PASSWORD)] = ""):
     v = request.state.viewer
     error = "The two new passwords aren't the same." if fresh != again else \
-        weak(fresh, v["name"], v["person"], settings.name, settings.address)
+        weak(fresh, v["name"], v["person"], site_name(), settings.address)
     if error:
         return account(request, 400, error=error)
     if wrong := confirmed(request, password):
@@ -307,7 +314,7 @@ def new_password(request: Request, password: Annotated[str, Form(max_length=MAX_
 
 
 def scan(request: Request, secret: str, status: int = 200, error: str | None = None):
-    link = totp.link(secret, settings.name, request.state.viewer["name"])
+    link = totp.link(secret, site_name(), request.state.viewer["name"])
     qr = segno.make(link, error="m", micro=False)
     return account(request, status, error=error, link=link, secret=" ".join(re.findall(".{1,4}", secret)),
                    qr=qr.svg_inline(scale=5, border=4, light="#fff", dark="#000", omitsize=True))
@@ -399,8 +406,8 @@ def make_invitation(request: Request, person: Annotated[str, Form(max_length=80)
         return people(request, 400, error="That isn't an email address.", person=person)
     if store.is_admin(person):
         return people(request, 409, error=f"{person} is an admin. Only the command line on the server can change that login.")
-    text = invitation.text(settings, person, *store.invite(person))
-    return page(request, "invitation.html", person=person, text=text, mailto=invitation.mailto(settings, email, text))
+    text = invitation.text(settings, site_name(), person, *store.invite(person))
+    return page(request, "invitation.html", person=person, text=text, mailto=invitation.mailto(site_name(), email, text))
 
 
 @app.post("/people/change")
@@ -467,7 +474,9 @@ def day(day: str | None = None):
     if day is not None and not re.fullmatch(r"\d{4}-\d\d-\d\d", day):
         raise HTTPException(400, "day must be YYYY-MM-DD")
     day = day or store.one("SELECT MAX(day) d FROM visits")["d"]
-    return {"day": day, "visits": [as_json(r) for r in store.all("SELECT * FROM visits WHERE day=? ORDER BY ts DESC", day)],
+    w = store.extras().get("weather")
+    return {"weather": w if w and 0 <= time.time() - w["ts"] < WEATHER_S else None,
+            "day": day, "visits": [as_json(r) for r in store.all("SELECT * FROM visits WHERE day=? ORDER BY ts DESC", day)],
             "before": store.one("SELECT MAX(day) d FROM visits WHERE day < ?", day)["d"],
             "after": store.one("SELECT MIN(day) d FROM visits WHERE day > ?", day)["d"]}
 
@@ -502,15 +511,73 @@ def book():
         for species in (r["species"], *json.loads(r["also"])):
             for feeder in (None, r["feeder"]):
                 days[r["day"][:4], feeder, species] = r["day"]
-    return {"pages": [{"year": p["year"], "feeder": p["feeder"], "to_find": p["to_find"], "found": [
-        {"species": b["species"], "first": b["first"], "visits": b["visits"],
-         "picture": f"/media/book/{b['picture']}.jpg" if b["picture"] else None,
-         "day": days.get((str(p["year"]), p["feeder"], b["species"]))} for b in p["found"]]} for p in store.book()[1]]}
+    choices = store.choices()
+    can = {c["species"] for c in choices}
+    out = [{"year": p["year"], "feeder": p["feeder"], "to_find": p["to_find"], "found": [
+        {"species": b["species"], "first": b["first"], "visits": b["visits"], "can_choose": b["species"] in can,
+         "picture": picture_url(b["picture"]),
+         "day": days.get((str(p["year"]), p["feeder"], b["species"]))} for b in p["found"]]} for p in store.book()[1]]
+    # A picture chosen a moment ago: the frame itself, until the station has cut the bird out of it.
+    for species, frame in store.chosen().items():
+        c = next((c for c in choices if (c["species"], c["frame"]) == (species, frame)), None)
+        v = c and store.one("SELECT day, feeder FROM visits WHERE id=?", c["visit"])
+        for b in (b for p in out if v and str(p["year"]) == v["day"][:4] and p["feeder"] in (None, v["feeder"]) for b in p["found"]):
+            if b["species"] == species:
+                b["picture"] = picture_url(c["picture"])
+    return {"pages": out}
+
+
+def picture_url(name: str | None) -> str | None:
+    return f"/media/book/{name}.jpg" if name else None
+
+
+@app.get("/api/about")
+def about():
+    """The birds' cards, and the species list for "Wrong bird?"."""
+    extras, portraits, waiting = store.extras(), {}, store.chosen()
+    for p in store.book()[1]:           # oldest year first, so the newest picture stays
+        for b in p["found"]:
+            if b["picture"]:
+                portraits[p["feeder"], b["species"]] = picture_url(b["picture"])
+    for c in extras.get("choices", []):         # chosen a moment ago
+        if waiting.get(c["species"]) == c["frame"]:
+            portraits.update({k: picture_url(c["picture"]) for k in portraits if k[1] == c["species"]})
+    return {"species": extras.get("species", []), "choosable": sorted({c["species"] for c in extras.get("choices", [])}),
+            "cards": [c | {"picture": portraits.get((c["feeder"], c["species"]))} for c in extras.get("cards", [])]}
+
+
+@app.get("/api/pictures")
+def pictures(species: str):
+    """The frames to choose a bird's picture from, newest visit first, and the chosen one (None: the station's pick)."""
+    chosen = next((b.get("chosen") for p in reversed(store.book()[1]) for b in p["found"]
+                   if b["species"] == species and b.get("chosen")), None)
+    when = {r["id"]: r for r in store.all("SELECT id, day, time FROM visits")}
+    return {"chosen": store.chosen().get(species, chosen), "frames": [
+        {"frame": c["frame"], "picture": picture_url(c["picture"]), "day": when[c["visit"]]["day"], "time": when[c["visit"]]["time"]}
+        for c in store.choices() if c["species"] == species and c["visit"] in when]}
+
+
+class ChoiceIn(BaseModel):
+    species: str = Field(max_length=80)
+    frame: int | None = None
+
+
+@app.post("/api/pictures")
+def choose_picture(request: Request, body: ChoiceIn):
+    """Choose the bird's picture, for everybody and on the station too; no frame: the station picks it again."""
+    of_bird = [c for c in store.choices() if c["species"] == body.species]
+    choice = next((c for c in of_bird if c["frame"] == body.frame), None)
+    if not of_bird or (body.frame is not None and not choice):
+        raise HTTPException(404)
+    if by_picture.take(str(request.state.viewer["id"])) is None:
+        raise HTTPException(429, "too many at once, try again later")
+    store.choose_picture(body.species, choice)
+    return {"ok": True}
 
 
 @app.get("/media/book/{picture}.jpg")
 def book_picture(picture: str):
-    if not VISIT_ID.fullmatch(picture) or picture not in store.book_pictures() or not store.picture(picture).exists():
+    if not VISIT_ID.fullmatch(picture) or not store.picture(picture).exists():      # only those in the book are kept
         raise HTTPException(404)
     return FileResponse(store.picture(picture), media_type="image/jpeg")
 
@@ -560,7 +627,7 @@ class VisitIn(BaseModel):
 def hello():
     """Which portal this is (a new database gets another id, and the station then sends everything again)."""
     return {"portal": store.meta("portal_id"), "max_clip": settings.max_clip, "keep_days": settings.keep_days,
-            "book": {"digest": store.book()[0], "missing": store.missing_pictures()},
+            "book": {"digest": store.book()[0], "missing": store.missing_pictures(), "extras": True},
             "book_from": float(store.meta("book_from") or 0)}     # visits before it stay out: everything was erased then
 
 
@@ -611,6 +678,7 @@ def put_visit(visit: Visit, body: VisitIn):
 @app.delete("/api/station/visits/{visit}")
 def delete_visit(visit: Visit):
     store.drop_visit(visit, for_good=False)
+    store.drop_choices()
     return {"ok": True}
 
 
@@ -620,6 +688,7 @@ class BirdIn(BaseModel):
     visits: int = Field(ge=1)
     picture: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")
     visit: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")       # the one in the picture, if it was sent here
+    chosen: int | None = None           # the frame, when a person chose the picture
 
 
 class PageIn(BaseModel):
@@ -629,15 +698,64 @@ class PageIn(BaseModel):
     to_find: list[Text] = Field(max_length=2000)
 
 
+class CardIn(BaseModel):
+    species: Text
+    feeder: Text | None = None
+    scientific: str = Field("", max_length=80)
+    note: str = Field("", max_length=500)
+    facts: list[Annotated[str, Field(max_length=300)]] = Field([], max_length=10)
+    links: dict[Text, Annotated[str, Field(pattern=r"^https://[^\s]+$", max_length=300)]] = Field({}, max_length=5)
+    first: str | None = Field(None, pattern=r"^\d{4}-\d\d-\d\d$")
+    today: int = 0
+    week: int = 0
+    year: int = 0
+    all_time: int = 0
+    days_this_year: int = 0
+    streak: int = 0
+    busiest_hour: int | None = Field(None, ge=0, le=23)
+    most_at_once: int | None = None
+    rank: int | None = None
+    ranked: int = 0
+
+
+class SpeciesIn(BaseModel):
+    name: Text
+    scientific: str = Field("", max_length=80)
+    season: int | None = None
+    season_text: str | None = Field(None, max_length=80)
+
+
+class WeatherIn(BaseModel):
+    temp: float
+    unit: str = Field(max_length=8)
+    ts: float
+
+
+class FrameIn(BaseModel):
+    species: Text
+    visit: str = Field(pattern=r"^[0-9a-f]{32}$")
+    frame: int
+    picture: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class ExtrasIn(BaseModel):
+    site: Text | None = None
+    cards: list[CardIn] = Field([], max_length=5000)
+    species: list[SpeciesIn] = Field([], max_length=5000)
+    weather: WeatherIn | None = None
+    choices: list[FrameIn] = Field([], max_length=50000)
+
+
 class BookIn(BaseModel):
     digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     pages: list[PageIn] = Field(max_length=500)
+    extras: ExtrasIn | None = None
 
 
 @app.put("/api/station/book")
 def put_book(body: BookIn):
     """The whole collection book, in place of the one before. Answers which of its pictures aren't here yet."""
-    store.put_book(body.digest, [p.model_dump() for p in body.pages])
+    store.put_book(body.digest, [p.model_dump() for p in body.pages], body.extras and body.extras.model_dump())
     return {"missing": store.missing_pictures()}
 
 
@@ -645,7 +763,11 @@ def put_book(body: BookIn):
 async def put_book_picture(request: Request, picture: str):
     if not VISIT_ID.fullmatch(picture) or picture not in await run_in_threadpool(store.book_pictures):
         raise HTTPException(404, "not in the book")
-    return await receive(request, store.picture(picture), "jpg")
+    done = await receive(request, store.picture(picture), "jpg")
+    if picture not in await run_in_threadpool(store.book_pictures):          # its visit was removed in the meantime
+        store.picture(picture).unlink(missing_ok=True)
+        raise HTTPException(404, "not in the book")
+    return done
 
 
 @app.get("/api/station/feedback")
