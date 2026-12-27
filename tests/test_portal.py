@@ -1043,3 +1043,57 @@ def test_it_is_off_unless_set_up_and_needs_https(home, monkeypatch):
         home.start()
     assert started == [1] and "KEY" in home.stats["state"]
     assert Settings().portal_url == ""
+
+
+def test_wrong_tries_for_a_username_dont_lock_its_own_devices_out(store):
+    """Wrong passwords are counted per username, so guessing from many addresses stops. A device the viewer signed in
+    on before keeps a count of its own, and a try the visitor's limit refuses counts against nobody."""
+    at = lambda ip, **kw: browser(headers=ORIGIN | {"X-Real-IP": ip}, **kw)
+    try_ = lambda c, password, name="robin": c.post("/login", data={"name": name, "password": password}).status_code
+    own = viewer(store)
+    assert own.post("/logout").status_code == 303
+    assert "__Host-portal-device" in own.cookies and "__Host-portal" not in own.cookies
+    # One address: its own limit stops it after 10, and the 20 refused tries don't count for the username.
+    assert [try_(at("203.0.113.1"), "wrong") for _ in range(30)] == [401] * 10 + [429] * 20
+    assert store.one("SELECT COUNT(*) n FROM tries WHERE who=?", store._who("name", "robin"))["n"] == 10
+    # Many addresses: the username's limit stops the guessing, for a right password from a new device too.
+    assert [try_(at(f"203.0.113.{2 + i // 10}"), "wrong") for i in range(21)] == [401] * 20 + [429]
+    assert try_(at("198.51.100.9"), PASSWORD) == 429
+    # The device that signed in before still gets in, and has 10 wrong tries of its own.
+    assert try_(own, PASSWORD) == 303
+    own.post("/logout")
+    mark = own.cookies["__Host-portal-device"]
+    thief = lambda i: at(f"192.0.2.{i}", cookies={"__Host-portal-device": mark})
+    assert [try_(thief(i), "wrong") for i in range(11)] == [401] * 10 + [429]
+    # The mark is for that viewer only, opens nothing by itself, and is gone after a new password.
+    wren = viewer(store, "Wren")
+    wren.post("/logout")
+    for _ in range(30):
+        store.take("name", "wren", 30, 3600)
+    assert try_(at("198.51.100.10", cookies={"__Host-portal-device": mark}), PASSWORD, "wren") == 429
+    assert at("198.51.100.11", cookies={"__Host-portal-device": mark}).get("/api/day").status_code == 401
+    assert try_(wren, PASSWORD, "wren") == 303
+    assert wren.post("/account/password", data={"password": PASSWORD, "fresh": "moss under the feeder", "again": "moss under the feeder"}).status_code == 200
+    assert store.one("SELECT COUNT(*) n FROM devices WHERE viewer=?", store.viewer("Wren"))["n"] == 0
+    assert store.one("SELECT COUNT(*) n FROM devices")["n"] <= 20
+
+
+def test_a_visit_the_station_takes_back_leaves_the_book_at_once(store):
+    """Relabelled Person or Empty, or excluded: its sticker's picture goes with it, not with the station's next book."""
+    s, c, picture, small = station(store), viewer(store), "a" * 32, "b" * 32
+    add(s)
+    book = {"digest": "1" * 64, "pages": [{"year": 2026, "feeder": None, "to_find": [], "found": [
+                {"species": "Blue Jay", "first": "2026-09-21", "visits": 1, "picture": picture, "visit": PID},
+                {"species": "Robin", "first": "2026-09-20", "visits": 1, "picture": "c" * 32, "visit": None}]}],
+            "extras": {"cards": [{"species": "Blue Jay", "all_time": 1}],
+                       "choices": [{"species": "Blue Jay", "visit": PID, "frame": 7, "picture": small}]}}
+    assert s.put("/api/station/book", json=book).status_code == 200
+    for name in (picture, small, "c" * 32):
+        assert s.put(f"/api/station/book/{name}", content=JPEG).status_code == 200
+    assert c.get(f"/media/book/{picture}.jpg").status_code == 200
+    assert s.delete(f"/api/station/visits/{PID}").status_code == 200
+    jay, robin = c.get("/api/book").json()["pages"][0]["found"]
+    assert jay["picture"] is None and robin["picture"] == f"/media/book/{'c' * 32}.jpg"
+    assert c.get("/api/about").json()["cards"][0]["picture"] is None
+    assert [c.get(f"/media/book/{n}.jpg").status_code for n in (picture, small, "c" * 32)] == [404, 404, 200]
+    assert not store.picture(picture).exists() and not store.picture(small).exists()

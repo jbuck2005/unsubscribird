@@ -372,6 +372,11 @@ In a checkout, set `COMPOSE_FILE=compose.yaml:compose.build.yaml` in `portal/.en
 * Whoever controls the server can see what is on it, including the provider. Files aren't encrypted on its disk.
 * Wrong passwords are limited per visitor and per name, and wrong codes per viewer. The limit per visitor needs the
   `X-Forwarded-For` line of the nginx example above; Caddy, Traefik and Nginx Proxy Manager send it by themselves.
+  A device somebody signed in on before is remembered for a year, with a cookie that opens nothing, and has its own
+  count of wrong passwords for that username. On a new device, a viewer may have to wait an hour after many wrong tries
+  with their username.
+* A visit that the station takes back (relabelled Person or Empty, or excluded) goes from the portal on the station's
+  next pass, within a minute or so, together with its picture in the collection book.
 * An admin types their password to open the People page, which closes after 15 minutes. Admins can only be made, reset
   and removed on the server.
 * A viewer can remove at most 20 visits an hour, and choose 60 pictures.
