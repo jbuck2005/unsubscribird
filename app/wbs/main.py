@@ -62,7 +62,20 @@ trainer = Trainer(db, embed_worker, settings.data_dir / "models")
 recognizer = Recognizer(settings, db, collector.publish, canonical=lambda n: canonical(n, species_index()))
 retention = Retention(settings, db)
 triage = Triage(settings, db)
-portal = Portal(settings, db, recognizer.best_frame, lambda: public_where(), lambda *a: collection_pages(*a), recognizer.portrait)
+
+
+class ForPortal:
+    """What the portal shows besides the visits, as this site's own pages have it (portal.py)."""
+    portrait = staticmethod(lambda trace, species: recognizer.portrait(trace, species))
+    pages = staticmethod(lambda since, without: collection_pages(since, without))
+    cards = staticmethod(lambda since, without: portal_cards(since, without))
+    choices = staticmethod(lambda sent: portal_choices(sent))
+    choose = staticmethod(lambda species, frame_id: set_portrait(species, frame_id))
+    species = staticmethod(lambda: api_public_species())
+    weather = staticmethod(lambda: patterns.current(db))
+
+
+portal = Portal(settings, db, recognizer.best_frame, lambda: public_where(), ForPortal)
 weather = patterns.WeatherSampler(settings, db, settings.ha_api_url, settings.ha_token)
 bakeoff = Bakeoff(db, prelabeler.lm, prelabeler, settings.image_dir, lambda n: canonical(n, species_index()))
 if settings.ha_publish:
@@ -882,7 +895,27 @@ def api_public_species_card(species: str, feeder: int | None = None):
     return public_cache.get(("card", species, feeder), lambda: public_species_card(species, feeder))
 
 
-def public_species_card(species: str, feeder: int | None) -> dict[str, Any]:
+def portal_cards(since: float, without: set[str]) -> list[dict[str, Any]]:
+    """The card of every species the viewing portal may show, for all feeders together and for each. Only visits after
+    `since`, and none of `without` (trace ids)."""
+    names = {s for r in db.q(f"""SELECT COALESCE(l.species, v.rec_species) shown, {ALSO} also FROM visits v
+                                 LEFT JOIN labels l USING(trace_id) WHERE v.ts >= ? AND {public_where()}
+                                 GROUP BY shown, also""", since)
+             for s in [r["shown"], *json.loads(r["also"] or "[]")]}
+    out = []
+    for species in sorted(names):
+        for f in [None, *feeders.several(db)]:
+            try:
+                card = public_species_card(species, f and f["id"], since, without)
+            except HTTPException:       # no card for a mystery bird
+                break
+            if card["all_time"]:
+                out.append(card | {"feeder": f and f["name"]})
+    return out
+
+
+def public_species_card(species: str, feeder: int | None, since: float = 0,
+                        without: set[str] | frozenset[str] = frozenset()) -> dict[str, Any]:
     from collections import Counter
     from datetime import datetime, timedelta
     sp = db.one("SELECT name, scientific, kind, note FROM species WHERE name=?", species)
@@ -892,7 +925,8 @@ def public_species_card(species: str, feeder: int | None) -> dict[str, Any]:
     only, only_args = feeder_filter(feeder)
     rows = db.q(f"""SELECT v.trace_id, v.ts, v.rec_conf, COALESCE(l.species, v.rec_species) shown, l.species labelled,
                            l.count, {ALSO} also FROM visits v LEFT JOIN labels l USING(trace_id)
-                    WHERE {public_where()}{only} ORDER BY v.ts""", *only_args)
+                    WHERE v.ts >= ? AND {public_where()}{only} ORDER BY v.ts""", since, *only_args)
+    rows = [r for r in rows if r["trace_id"] not in without]
     mine = [r for r in rows if r["shown"] == species or species in json.loads(r["also"] or "[]")]
     now = datetime.now()
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -983,6 +1017,17 @@ class PortraitIn(BaseModel):
     frame_id: int | None = None   # None: back to the automatic picture
 
 
+def portal_choices(sent: set[str]) -> list[dict[str, Any]]:
+    """The frames a viewer of the portal can choose as a species' picture: those of its newest visits there."""
+    species = {s for r in db.q(f"""SELECT v.trace_id, COALESCE(l.species, v.rec_species) shown, {ALSO} also FROM visits v
+                                   LEFT JOIN labels l USING(trace_id) WHERE {public_where()}""") if r["trace_id"] in sent
+               for s in [r["shown"], *json.loads(r["also"] or "[]")]}
+    known = {r["name"] for r in db.q("SELECT name FROM species")} - {"Uncertain", "Unknown bird"}
+    return [{"species": s, "trace": v["trace_id"], "frame": f["id"], "t": f["t"], "score": f["score"],
+             "path": f["thumb"] or f["path"]}
+            for s in sorted(species & known) for v, f in portrait_frames(s) if v["trace_id"] in sent]
+
+
 def portrait_frames(species: str, year: int | None = None) -> list[Any]:
     """Frames that may be `species`' picture: kept frames of public visits it is in (in `year`, if given), never
     a frame a person marked as another species. Newest visits first, best frames first within a visit."""
@@ -1033,12 +1078,19 @@ def api_set_species_portrait(body: PortraitIn):
     Only a frame of a public visit the species is in."""
     if not db.one("SELECT 1 FROM species WHERE name=?", body.species):
         raise HTTPException(404, "unknown species")
-    if body.frame_id is not None and not portrait_frame_ok(body.species, body.frame_id):
+    if not set_portrait(body.species, body.frame_id):
         raise HTTPException(400, "that frame isn't a picture of this bird")
-    with db.tx() as c:
-        c.execute("UPDATE species SET portrait_frame=? WHERE name=?", (body.frame_id, body.species))
-    _portrait.cache_clear()
     return {"ok": True, "chosen": body.frame_id}
+
+
+def set_portrait(species: str, frame_id: int | None) -> bool:
+    """False: that frame can't be this species' picture."""
+    if frame_id is not None and not portrait_frame_ok(species, frame_id):
+        return False
+    with db.tx() as c:
+        c.execute("UPDATE species SET portrait_frame=? WHERE name=?", (frame_id, species))
+    _portrait.cache_clear()
+    return True
 
 
 # ---- API ------------------------------------------------------------------------

@@ -27,12 +27,12 @@ def until() -> str:
     return time.strftime("%B %d, %Y", time.localtime(time.time() + INVITE_S)).replace(" 0", " ")
 
 
-def text(s: Settings, person: str, login: str, password: str) -> str:
+def text(s: Settings, site: str, person: str, login: str, password: str) -> str:
     # What follows the # stays in the browser: it isn't sent to a server, nor to the preview of a chat app.
-    return TEXT.format(person=person, site=s.name, url=s.url, login=login, password=password, until=until())
+    return TEXT.format(person=person, site=site, url=s.url, login=login, password=password, until=until())
 
 
-def mailto(s: Settings, to: str, body: str) -> str:
+def mailto(site: str, to: str, body: str) -> str:
     """Opens the admin's own email app with everything filled in."""
     body = body.replace("\n", "\r\n")
-    return f"mailto:{quote(to, safe='@')}?subject={quote(f'Your invitation to {s.name}', safe='')}&body={quote(body, safe='')}"
+    return f"mailto:{quote(to, safe='@')}?subject={quote(f'Your invitation to {site}', safe='')}&body={quote(body, safe='')}"

@@ -15,6 +15,7 @@ def _env(name: str, default: str = "") -> str:
 class Settings:
     data: Path = field(default_factory=lambda: Path(_env("PORTAL_DATA", "/data")))
     address: str = field(default_factory=lambda: _env("PORTAL_ADDRESS", "localhost").lower())   # birds.example.org
+    # The station's own name, unless this is something else than the default.
     name: str = field(default_factory=lambda: _env("PORTAL_NAME", "un-subscribird"))
     keep_days: int = field(default_factory=lambda: int(_env("PORTAL_KEEP_DAYS", "365")))
     max_bytes: int = field(default_factory=lambda: int(float(_env("PORTAL_MAX_GB", "20")) * 10**9))

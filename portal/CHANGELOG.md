@@ -11,6 +11,10 @@ The first version. It needs a station newer than 0.31.0.
   needs a login.
 * **The collection book** (📖), as on the station: a sticker for every bird found this year and before, and blanks for the
   ones still to find.
+* **🖼 Choose a bird's picture** from the portal, in the book or on the bird's card. It counts on the station too.
+* **The station's own page, on the portal:** the birds' cards, sort buttons, filters by bird and feeder, colour dots,
+  "Learn about" links, the number of visits, the outdoor temperature, a light/dark button and the station's name.
+  "Wrong bird?" suggests bird names while typing.
 * **Only outgoing connections from home.** The station sends named visits over HTTPS, clips without sound unless
   `UNSUB_PORTAL_SOUND=true`, and collects what viewers reported.
 * **Wrong bird?** marks a visit on the station's Review page. **Remove** deletes it from the portal for everybody.

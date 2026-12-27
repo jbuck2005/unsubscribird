@@ -7,10 +7,13 @@ and the clip, under a random id. The picture is re-saved and the clip copied wit
 on: people talk near feeders. Camera ids, serial numbers and Vicohome's guesses stay here.
 
 The collection book goes too: each bird's first day, its number of visits and one picture, for this year and earlier
-ones, so also of visits from before the portal was there. A visit removed on the portal doesn't count in it.
+ones, so also of visits from before the portal was there. A visit removed on the portal doesn't count in it. With it go
+the birds' cards, the species list, the site's name, the outdoor temperature if there is one, and small copies of the
+other kept frames of visits that are on the portal, so that a viewer can choose a bird's picture there.
 
 A corrected bird or a longer clip is sent again, and a visit that is excluded or relabelled Empty is taken off the
-portal. In return the station collects "Wrong bird?" (it goes to Review's Flagged queue) and which visits were removed.
+portal. In return the station collects "Wrong bird?" (it goes to Review's Flagged queue), which visits were removed, and
+chosen pictures.
 """
 
 from __future__ import annotations
@@ -42,7 +45,10 @@ MAX_WAIT_S = 900             # between tries while the portal can't be reached
 BATCH = 20                   # visits per pass, so feedback is collected in between
 FIRST_DAYS = 30              # how far back a new portal is filled
 PHOTO_EDGE = 1280
+SMALL_EDGE = 480
+PICTURES = 100               # of the book per pass, so that new visits don't wait for them
 FITS = re.compile(r"[^\x00-\x1f<>]{1,80}")      # the names a portal takes
+CARD = ("today", "week", "year", "all_time", "days_this_year", "streak", "busiest_hour", "most_at_once", "rank", "ranked")
 HOME = ("localhost", "127.0.0.1", "::1")
 
 
@@ -51,10 +57,10 @@ class Unreachable(Exception):
 
 
 class Portal:
-    def __init__(self, settings, db, best_frame: Callable, where: Callable[[], str], pages: Callable,
-                 portrait: Callable) -> None:
+    def __init__(self, settings, db, best_frame: Callable, where: Callable[[], str], site) -> None:
         self.s, self.db, self.best_frame, self.where = settings, db, best_frame, where
-        self.pages, self.portrait = pages, portrait
+        self.site = site                         # what the station's own pages show (main.ForPortal)
+        self.cards: tuple[Any, list] = (None, [])
         self.drawn: dict[tuple, str] = {}        # (visit, species, frame): the name of its picture in the book
         self.undrawn: set[str] = set()
         self.refused: set[str] = set()           # books and pictures the portal won't take
@@ -127,11 +133,11 @@ class Portal:
                                   "digest": hashlib.sha256(json.dumps(mark).encode()).hexdigest()}
         return out
 
-    def photo(self, src: Path | io.BytesIO) -> bytes:
+    def photo(self, src: Path | io.BytesIO, edge: int = PHOTO_EDGE) -> bytes:
         from PIL import Image
         with Image.open(src) as img:
             img = img.convert("RGB")
-            img.thumbnail((PHOTO_EDGE, PHOTO_EDGE))
+            img.thumbnail((edge, edge))
             out = io.BytesIO()
             Image.frombytes("RGB", img.size, img.tobytes()).save(out, "JPEG", quality=85)    # pixels only
             return out.getvalue()
@@ -182,11 +188,41 @@ class Portal:
             c.execute("UPDATE portal_visits SET digest=?, state=? WHERE trace_id=?", (w["digest"], state, trace))
         return state
 
-    def make_book(self) -> tuple[list[dict[str, Any]], dict[str, tuple[str, str]]]:
-        """The collection book as the portal takes it, and which visit and species each of its pictures shows."""
+    def make_book(self) -> tuple[dict[str, Any], dict[str, Callable[[], bytes | None]]]:
+        """The collection book, and what goes with it, as the portal takes them; and how to draw each picture in it."""
         known = {r["trace_id"]: r for r in self.db.q("SELECT * FROM portal_visits")}
+        without = {t for t, r in known.items() if r["state"] == "removed"}
+        pages, pictures = self.make_pages(known, without)
+        if not self.book.get("extras"):          # an older portal
+            return {"pages": pages}, pictures
+        # The numbers on the cards change with the visits, which the pages count, and with the day.
+        key = json.dumps([pages, datetime.now().strftime("%Y-%m-%d")])
+        if self.cards[0] != key:
+            self.cards = key, [self.card(c) for c in self.site.cards(self.book_from, without)
+                               if FITS.fullmatch(c["species"]) and (not c["feeder"] or FITS.fullmatch(c["feeder"]))]
+        choices = []
+        for c in self.site.choices({t for t, r in known.items() if r["state"] == "sent"}):
+            if not FITS.fullmatch(c["species"]):
+                continue
+            name = hashlib.sha256(f"{self.portal} {c['frame']} {c['t']} {c['score']}".encode()).hexdigest()[:32]
+            pictures.setdefault(name, lambda c=c: self.small(c["trace"], c["path"]))
+            choices.append({"species": c["species"], "visit": known[c["trace"]]["id"], "frame": c["frame"], "picture": name})
+        site, w = " ".join(self.s.site_name.split())[:80], self.site.weather()
+        return {"pages": pages, "extras": {
+            "site": site if FITS.fullmatch(site) else None, "cards": self.cards[1], "choices": choices,
+            "species": [{"name": s["name"], "scientific": s["scientific"][:80], "season": s["season"],
+                         "season_text": s["season_text"]} for s in self.site.species() if FITS.fullmatch(s["name"])],
+            "weather": w and {"temp": w["temp"], "unit": w["unit"][:8], "ts": w["ts"]}}}, pictures
+
+    def card(self, c: dict[str, Any]) -> dict[str, Any]:
+        first = c["first_seen"] and datetime.fromtimestamp(c["first_seen"]).strftime("%Y-%m-%d")
+        return {k: c[k] for k in CARD} | {"species": c["species"], "feeder": c["feeder"], "first": first,
+                                          "scientific": c["scientific"][:80], "note": c["note"][:500],
+                                          "facts": [f[:300] for f in c["facts"]][:10], "links": c["about"]}
+
+    def make_pages(self, known: dict[str, Any], without: set[str]) -> tuple[list[dict[str, Any]], dict[str, Callable]]:
         pages, pictures, drawn = [], {}, {}
-        for p in self.pages(self.book_from, {t for t, r in known.items() if r["state"] == "removed"}):
+        for p in self.site.pages(self.book_from, without):
             if p["feeder"] and not FITS.fullmatch(p["feeder"]):
                 continue
             found = []
@@ -200,10 +236,10 @@ class Portal:
                 if not name and (jpeg := self.draw(trace, b["species"])):
                     name = hashlib.sha256(jpeg).hexdigest()[:32]
                 if name:
-                    drawn[key], pictures[name] = name, (trace, b["species"])
+                    drawn[key], pictures[name] = name, lambda t=trace, s=b["species"]: self.draw(t, s)
                 sent = known.get(trace)
                 found.append({"species": b["species"], "first": datetime.fromtimestamp(b["first"]).strftime("%Y-%m-%d"),
-                              "visits": b["visits"], "picture": name,
+                              "visits": b["visits"], "picture": name, "chosen": b["pick"],
                               "visit": sent["id"] if sent and sent["state"] == "sent" else None})
             pages.append({"year": p["year"], "feeder": p["feeder"], "found": found,
                           "to_find": [n for n in p["to_find"] if FITS.fullmatch(n)]})
@@ -212,38 +248,52 @@ class Portal:
 
     def draw(self, trace: str, species: str) -> bytes | None:
         try:
-            return self.portrait(trace, species)
+            return self.site.portrait(trace, species)
         except (OSError, ValueError) as err:
-            if trace not in self.undrawn:        # tried again each time, said once
-                self.undrawn.add(trace)
-                LOG.warning("Visit %s: no picture for the collection book: %s", trace, type(err).__name__)
-            return None
+            return self.no_picture(trace, err)
 
-    def send_book(self) -> None:
-        """Bring the portal's collection book up to date: the pages when they changed, then the pictures it lacks."""
+    def small(self, trace: str, path: str) -> bytes | None:
+        try:
+            return self.photo(self.s.image_dir / path, SMALL_EDGE)
+        except (OSError, ValueError) as err:
+            return self.no_picture(trace, err)
+
+    def no_picture(self, trace: str, err: Exception) -> None:
+        if trace not in self.undrawn:        # tried again each time, said once
+            self.undrawn.add(trace)
+            LOG.warning("Visit %s: no picture for the collection book: %s", trace, type(err).__name__)
+
+    def send_book(self) -> bool:
+        """Bring the portal's collection book up to date: the pages when they changed, then the pictures it lacks.
+        True when there are more of those."""
         if not isinstance(self.book, dict):
-            return
-        pages, pictures = self.make_book()
-        digest = hashlib.sha256(json.dumps(pages).encode()).hexdigest()
+            return False
+        book, pictures = self.make_book()
+        digest = hashlib.sha256(json.dumps(book).encode()).hexdigest()
         if digest in self.refused:
-            return
+            return False
         missing = self.book.get("missing") or []
         if self.book.get("digest") != digest:
-            r = self.call("PUT", "book", (200, 413, 422), json={"digest": digest, "pages": pages})
+            r = self.call("PUT", "book", (200, 413, 422), json={"digest": digest} | book)
             if r.status_code != 200:
                 self.refused.add(digest)
                 LOG.warning("The portal refused the collection book (HTTP %d); not tried again unless it changes", r.status_code)
-                return
+                return False
             missing = self.answer(r, "missing")
-        for name in missing:
+        there = set(missing)
+        due = [n for n in pictures if n in there and n not in self.refused]      # the stickers' own pictures come first
+        for name in due[:PICTURES]:
             if self.stop.is_set():
-                return
-            if name in pictures and name not in self.refused and (jpeg := self.draw(*pictures[name])):
+                return False
+            if jpeg := pictures[name]():
                 # 404: the visit was removed there in the meantime
                 code = self.call("PUT", f"book/{name}", (200, 404, 413, 415), "image/jpeg",
                                  data=io.BytesIO(self.photo(io.BytesIO(jpeg)))).status_code
                 if code in (413, 415):
                     self.refused.add(name)
+            else:
+                self.refused.add(name)      # its file is gone
+        return len(due) > PICTURES
 
     def collect(self) -> None:
         """What viewers said. "Wrong bird?" flags the visit for Review; a removed one is never sent again."""
@@ -252,7 +302,9 @@ class Portal:
         items = [f for f in items if isinstance(f, dict) and type(f.get("id")) is int] if isinstance(items, list) else []
         for f in items:
             r = self.db.one("SELECT trace_id FROM portal_visits WHERE id=?", str(f.get("visit")))
-            if r and f.get("kind") == "wrong":
+            if f.get("kind") == "picture":
+                self.choose(r and r["trace_id"], f.get("note"))
+            elif r and f.get("kind") == "wrong":
                 note = " ".join(str(f.get("note") or "").split())[:80]
                 self.db.set_visit(r["trace_id"], flagged=time.time(), flag_note=note or None)
             elif r and f.get("kind") == "remove":
@@ -260,6 +312,19 @@ class Portal:
                     c.execute("UPDATE portal_visits SET state='removed' WHERE trace_id=?", (r["trace_id"],))
         if items:
             self.call("POST", "feedback/seen", json={"ids": [f["id"] for f in items]})
+
+    def choose(self, trace: str | None, note: Any) -> None:
+        """A viewer chose a bird's picture: a frame of a visit that is there, or none for the station's own pick."""
+        try:
+            what = json.loads(note)
+            species, frame = str(what["species"]), what["frame"]
+        except (ValueError, KeyError, TypeError):
+            return
+        if not self.db.one("SELECT 1 FROM species WHERE name=?", species):
+            return
+        if frame is None or (type(frame) is int and trace and
+                             self.db.one("SELECT 1 FROM frames WHERE id=? AND trace_id=?", frame, trace)):
+            self.site.choose(species, frame)
 
     def run_once(self) -> bool:
         """One pass. True when there is more to send right away."""
@@ -279,11 +344,10 @@ class Portal:
                 return False
             self.stats.update(state="sending", waiting=len(due) - i)
             self.send(trace, wanted[trace])
-        if len(due) <= BATCH:
-            self.send_book()
+        more = len(due) > BATCH or self.send_book()
         self.stats.update(state="connected", waiting=max(0, len(due) - BATCH),
                           sent=self.db.one("SELECT COUNT(*) n FROM portal_visits WHERE state='sent'")["n"])
-        return len(due) > BATCH
+        return more
 
     def start(self) -> None:
         if not self.s.portal_url:

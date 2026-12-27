@@ -11,7 +11,10 @@ cameras stay at home.
 * **The collection book** goes too: every bird found this year and in earlier years, with its first day, its number of
   visits and one small picture of it, and the names of the birds still to find. This includes birds from before the
   portal was set up.
-* **What isn't:** camera serials, Vicohome accounts, Home Assistant or MQTT details, visits marked Empty, and the
+* **What goes with the book:** the birds' cards (visit numbers, usual hour, fun facts and your note on the bird), the
+  station's list of species, the site's name, and the outdoor temperature if the station shows one. Also small copies of
+  the other pictures the station keeps of the visits that are on the portal, so that viewers can choose a bird's picture.
+* **What isn't:** camera serials, Vicohome accounts, other Home Assistant or MQTT details, the feeder's location, visits marked Empty, and the
   clip's **sound**, since people talk near feeders. `UNSUB_PORTAL_SOUND=true` on the station sends it.
 * **Every page, picture and clip needs a login.** Search engines are told to stay away.
 
@@ -267,9 +270,14 @@ curl -s -o /dev/null -w '%{http_code}\n' 'https://birds.example.org/login?x=%3Cs
 ## What viewers can do
 
 * **📖 opens the collection book**, the same one as on the station: a sticker for every bird found this year, blanks for
-  the ones still to find, and the years before. A sticker opens the bird's first visit on the portal, if it is there. A
-  picture is chosen on the station (🖼 in its own book), and the portal follows within a minute or so. The 📖 appears
-  once the station has sent the book, which takes a station newer than 0.31.0.
+  the ones still to find, and the years before. A sticker opens the bird's first visit on the portal, if it is there. The
+  📖 appears once the station has sent the book, which takes a station newer than 0.31.0.
+* **🖼 chooses a bird's picture**, in the book and on the bird's card, from the pictures of its visits on the portal. It
+  counts for everybody and on the station too, which cuts the bird out of it within a minute or so. **Automatic** lets
+  the station pick again. Pictures of visits that aren't on the portal can only be chosen on the station.
+* **🃏 Card** beside a clip shows the bird's card, as on the station.
+* **Sort and filter** a day by time, bird and feeder. ☀️/🌙 switches between light and dark; without a choice the page
+  follows the device.
 * **Two-step login**, under **Account**, with any authenticator app (TOTP). Signing in on a new device then takes a code
   from the app after the password. Eight recovery codes help when the phone is lost. Only an admin has to use it.
   Viewers can change their password there too.
@@ -297,7 +305,7 @@ In the `birdportal` folder on the server (`...` stands for `docker compose exec 
 | Remove everything, logins too | `docker compose down --volumes`, which can't be undone |
 
 Visits are deleted after `PORTAL_KEEP_DAYS` (365), and the oldest first past `PORTAL_MAX_GB` (20).
-The collection book keeps its one picture per bird and year longer than that. Removing the visit takes its picture out
+The other pictures to choose from go with their visit. The collection book keeps its one picture per bird and year longer. Removing the visit takes its picture out
 of the book at once, and the visit no longer counts there.
 
 ### Updating
@@ -366,5 +374,6 @@ In a checkout, set `COMPOSE_FILE=compose.yaml:compose.build.yaml` in `portal/.en
   `X-Forwarded-For` line of the nginx example above; Caddy, Traefik and Nginx Proxy Manager send it by themselves.
 * An admin types their password to open the People page, which closes after 15 minutes. Admins can only be made, reset
   and removed on the server.
-* A viewer can remove at most 20 visits an hour.
+* A viewer can remove at most 20 visits an hour, and choose 60 pictures.
+* The site has the station's name, on the sign-in page too. Set `PORTAL_NAME` in `.env` for another one.
 * The firewall is a second line of defence. Keeping the server and this portal up to date matters more.

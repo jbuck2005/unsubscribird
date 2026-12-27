@@ -77,7 +77,7 @@ def test_nothing_shows_without_a_sign_in(store):
     c = browser(headers=ORIGIN)
     assert c.get("/").headers["location"] == "/login"
     assert c.get("/collection").headers["location"] == "/login"
-    for path in ("/api/day", "/api/birds", "/api/book", f"/media/{PID}.jpg", f"/media/book/{PID}.jpg", "/api/nothing", "/docs", "/openapi.json"):
+    for path in ("/api/day", "/api/birds", "/api/book", "/api/about", "/api/pictures?species=Blue+Jay", f"/media/{PID}.jpg", f"/media/book/{PID}.jpg", "/api/nothing", "/docs", "/openapi.json"):
         r = c.get(path)
         assert r.status_code == 401 and "Blue Jay" not in r.text, path
     for path in (f"/api/visits/{PID}/wrong", f"/api/visits/{PID}/remove"):
@@ -453,7 +453,7 @@ def test_a_full_disk_or_a_removed_visit_takes_no_upload(store, monkeypatch):
 
 def test_days_birds_and_files(store):
     s, v = station(store), viewer(store)
-    assert v.get("/api/day").json() == {"day": None, "visits": [], "before": None, "after": None}
+    assert v.get("/api/day").json() == {"day": None, "visits": [], "before": None, "after": None, "weather": None}
     add(s, also=["House Finch"])
     add(s, "f" * 32, day="2026-09-23", ts=VISIT["ts"] + 2 * 86400)
     d = v.get("/api/day").json()
@@ -484,7 +484,7 @@ def test_the_collection_book(store):
     add(s, also=["House Finch"])
     assert send(s, in_book(), in_book("House Finch", None), in_book("Song Sparrow", "b" * 32)) == ["a" * 32, "b" * 32]
     assert s.put(f"/api/station/book/{'a' * 32}", content=JPEG).status_code == 200
-    assert s.get("/api/station/hello").json()["book"] == {"digest": "1" * 64, "missing": ["b" * 32]}
+    assert s.get("/api/station/hello").json()["book"] == {"digest": "1" * 64, "missing": ["b" * 32], "extras": True}
     assert v.get("/collection").status_code == 200 and 'href="/collection"' in v.get("/").text
     page = v.get("/api/book").json()["pages"][0]
     assert page["to_find"] == ["Pine Grosbeak"]
@@ -495,6 +495,82 @@ def test_the_collection_book(store):
     assert r.content == JPEG and "private" in r.headers["cache-control"]
     assert send(s, in_book("Song Sparrow", "b" * 32), digest="2" * 64) == ["b" * 32]
     assert v.get(jay["picture"]).status_code == 404 and not list(store.pictures.iterdir())    # no longer in the book
+
+
+def extras(**more):
+    return {"site": "The Bird Table", "choices": [{"species": "Blue Jay", "visit": PID, "frame": n, "picture": str(n) * 32}
+                                                  for n in (7, 8)]} | more
+
+
+def send_with(s, x, *found, digest="1" * 64):
+    r = s.put("/api/station/book", json={"digest": digest, "extras": x, "pages": [
+        {"year": 2026, "feeder": None, "found": found, "to_find": []}]})
+    assert r.status_code == 200, r.text
+    return r.json()["missing"]
+
+
+def test_a_viewer_chooses_a_birds_picture(store):
+    s, v = station(store), viewer(store)
+    add(s)
+    assert v.post("/api/pictures", json={"species": "Blue Jay", "frame": 7}).status_code == 404       # nothing to choose from
+    assert send_with(s, extras(), in_book(chosen=8)) == ["7" * 32, "8" * 32, "a" * 32]
+    for name in ("7", "8", "a"):
+        assert s.put(f"/api/station/book/{name * 32}", content=JPEG).status_code == 200
+    r = v.get("/api/pictures?species=Blue+Jay").json()
+    assert r["chosen"] == 8 and [(f["frame"], f["day"], f["time"]) for f in r["frames"]] == [(7, "2026-09-21", "09:13"), (8, "2026-09-21", "09:13")]
+    assert v.get(r["frames"][0]["picture"]).content == JPEG
+    for bad in ({"species": "Blue Jay", "frame": 9}, {"species": "House Finch", "frame": 7}, {"species": "House Finch"}):
+        assert v.post("/api/pictures", json=bad).status_code == 404, bad
+    for frame in (8, None, 7):                                          # only the last one goes to the station
+        assert v.post("/api/pictures", json={"species": "Blue Jay", "frame": frame}).status_code == 200
+    assert [(f["visit"], f["kind"], f["note"]) for f in s.get("/api/station/feedback").json()["feedback"]] == \
+        [(PID, "picture", '{"species": "Blue Jay", "frame": 7}')]
+    jay = lambda: v.get("/api/book").json()["pages"][0]["found"][0]
+    assert jay()["picture"] == f"/media/book/{'7' * 32}.jpg" and jay()["can_choose"]                   # shows at once
+    assert v.get("/api/pictures?species=Blue+Jay").json()["chosen"] == 7
+    assert v.post(f"/api/visits/{PID}/remove", json={}).status_code == 200
+    assert v.get("/api/pictures?species=Blue+Jay").json() == {"chosen": 8, "frames": []} and not jay()["can_choose"]
+    assert [p.name for p in store.pictures.iterdir()] == ["a" * 32 + ".jpg"] and not store.chosen()
+
+
+def test_choosing_pictures_is_limited(store):
+    s, v = station(store), viewer(store)
+    add(s)
+    send_with(s, extras(), in_book())
+    codes = [v.post("/api/pictures", json={"species": "Blue Jay", "frame": 7}).status_code for _ in range(61)]
+    assert codes == [200] * 60 + [429]
+
+
+def test_frames_go_with_their_visit(store):
+    s = station(store)
+    add(s, ts=time.time() - 400 * 86400)
+    send_with(s, extras(), in_book())
+    for name in ("7", "a"):
+        s.put(f"/api/station/book/{name * 32}", content=JPEG)
+    store.tidy()                                                        # past the age limit
+    assert store.choices() == [] and [p.name for p in store.pictures.iterdir()] == ["a" * 32 + ".jpg"]
+    send_with(s, extras(), in_book(), digest="2" * 64)
+    assert store.choices() == []
+
+
+def test_the_stations_name_and_cards(store, monkeypatch):
+    s, v = station(store), viewer(store)
+    assert "un-subscribird" in v.get("/").text
+    card = {"species": "Blue Jay", "links": {"Wikipedia": "https://en.wikipedia.org/wiki/X"}, "facts": ["Loud."], "year": 3}
+    send_with(s, extras(cards=[card], weather={"temp": -4, "unit": "°C", "ts": time.time()}, species=[{"name": "Blue Jay"}]), in_book())
+    assert "The Bird Table" in v.get("/").text and "The Bird Table" in browser().get("/login").text
+    a = v.get("/api/about").json()
+    assert a["cards"][0]["facts"] == ["Loud."] and a["cards"][0]["picture"] == f"/media/book/{'a' * 32}.jpg"
+    assert a["species"][0]["name"] == "Blue Jay" and v.get("/api/day").json()["weather"]["temp"] == -4
+    send_with(s, extras(weather={"temp": -4, "unit": "°C", "ts": time.time() - 7200}), in_book())
+    assert v.get("/api/day").json()["weather"] is None
+    monkeypatch.setattr(site.settings, "name", "My own name")
+    assert "My own name" in v.get("/").text
+    bad = card | {"links": {"x": "javascript:alert(1)"}}
+    assert s.put("/api/station/book", json={"digest": "3" * 64, "pages": [], "extras": extras(cards=[bad])}).status_code == 422
+    send(s, in_book())                                                  # an older station
+    assert v.get("/api/about").json() == {"species": [], "choosable": [], "cards": []}
+    assert b"Bird Table" not in store.backup()
 
 
 def test_book_uploads_are_checked(store):
@@ -529,7 +605,7 @@ def test_erase_and_backup_leave_the_book_out(store):
     assert b"Pine Grosbeak" not in saved
     store.erase()
     hello = s.get("/api/station/hello").json()
-    assert hello["book"] == {"digest": None, "missing": []} and hello["book_from"] > time.time() - 60
+    assert hello["book"] == {"digest": None, "missing": [], "extras": True} and hello["book_from"] > time.time() - 60
     assert store.book() == (None, []) and not list(store.pictures.iterdir())
     send(s, in_book())
     store.restore(saved)
@@ -663,7 +739,7 @@ def home(store, tmp_path, monkeypatch):
         exif[0x010E] = "secret place"
         Image.new("RGB", (1920, 1080), "green").save(s.image_dir / f"{t}.jpg", exif=exif)
         db.add_frame(t, "clip", f"{t}.jpg", f"{t}.jpg", 1.0, 0.9, 1920, 1080)
-    p = Portal(s, db, main.recognizer.best_frame, main.public_where, main.collection_pages, main.recognizer.portrait)
+    p = Portal(s, db, main.recognizer.best_frame, main.public_where, main.ForPortal)
     p.http = Wire(browser())
     return p
 
@@ -753,12 +829,65 @@ def test_the_book_follows_a_chosen_picture_and_a_removed_visit(home, store):
     with home.db.tx() as c:
         c.execute("UPDATE species SET portrait_frame=? WHERE name='Blue Jay'", (frame,))
     home.run_once()
-    assert picture() != before and len(list(store.pictures.iterdir())) == 2
+    assert picture() != before
     gone = home.db.one("SELECT id FROM portal_visits WHERE trace_id='traceA003'")["id"]
     assert viewer(store).post(f"/api/visits/{gone}/remove", json={}).status_code == 200
     assert picture() is None
     home.run_once()
     assert picture() == before and birds_in(store)["Blue Jay"] == (1, True)
+
+
+def test_a_picture_chosen_on_the_portal_reaches_the_station(home, store):
+    home.s.site_name = "The  Bird Table"
+    older(home, "traceA003", "Blue Jay", 0.01)
+    home.run_once()
+    v = viewer(store)
+    frames = {t: home.db.one("SELECT id FROM frames WHERE trace_id=?", t)["id"] for t in ("traceA000", "traceA003", "traceA001")}
+    r = v.get("/api/pictures?species=Blue+Jay").json()
+    assert r["chosen"] is None and {f["frame"] for f in r["frames"]} == {frames["traceA000"], frames["traceA003"]}
+    small = Image.open(io.BytesIO(v.get(r["frames"][0]["picture"]).content))
+    assert max(small.size) == 480 and not small.getexif()
+    assert store.site("un-subscribird") == "The Bird Table"
+    assert v.get("/api/about").json()["cards"][0]["year"] == 2
+    picked = lambda: home.db.one("SELECT portrait_frame FROM species WHERE name='Blue Jay'")["portrait_frame"]
+    before = v.get("/api/book").json()["pages"][-1]["found"]
+    assert v.post("/api/pictures", json={"species": "Blue Jay", "frame": frames["traceA003"]}).status_code == 200
+    home.run_once()
+    assert picked() == frames["traceA003"] and not store.chosen()
+    assert v.get("/api/book").json()["pages"][-1]["found"] != before
+    assert v.get("/api/pictures?species=Blue+Jay").json()["chosen"] == frames["traceA003"]
+    ids = {r["trace_id"]: r["id"] for r in home.db.q("SELECT * FROM portal_visits")}
+    for visit, note in ((ids["traceA001"], '{"species": "Blue Jay", "frame": %d}' % frames["traceA001"]),      # another bird
+                        (ids["traceA000"], '{"species": "Blue Jay", "frame": %d}' % frames["traceA001"]),      # another visit
+                        (ids["traceA000"], '{"species": "Blue Jay", "frame": "1"}'), ("", "x"), ("", "[]"),
+                        ("", '{"species": "No such bird", "frame": null}')):
+        store.feedback(visit, "picture", note)
+    home.collect()
+    assert picked() == frames["traceA003"]
+    v.post("/api/pictures", json={"species": "Blue Jay", "frame": None})
+    home.run_once()
+    assert picked() is None
+
+
+def test_many_pictures_wait_for_the_next_pass(home, store, monkeypatch):
+    monkeypatch.setattr("wbs.portal.PICTURES", 2)
+    assert home.run_once() is True
+    while home.run_once():
+        pass
+    assert store.missing_pictures() == [] and len(store.choices()) == 2
+
+
+def test_a_portal_with_only_the_book_gets_only_that(home, store, monkeypatch):
+    real = home.http.request
+
+    def first_book(method, url, **kw):
+        assert "extras" not in str(kw.get("json"))
+        r = real(method, url, **kw)
+        r._content = r._content.replace(b',"extras":true', b"")
+        return r
+    monkeypatch.setattr(home.http, "request", first_book)
+    home.run_once()
+    assert birds_in(store) == {"Blue Jay": (1, True), "House Finch": (1, True)} and store.extras() == {}
 
 
 def test_the_book_has_a_page_per_feeder(home, store):

@@ -5,7 +5,7 @@ WORKDIR /app
 COPY portal/requirements.txt ./
 RUN pip install -r requirements.txt && useradd --uid 10001 --no-create-home portal && install -d -o portal -g portal -m 700 /data
 COPY portal/birdportal/ birdportal/
-COPY app/wbs/static/kids.css birdportal/shared/
+COPY app/wbs/static/kids.css app/wbs/static/species-ac.js birdportal/shared/
 COPY app/wbs/static/fonts/ birdportal/shared/fonts/
 COPY app/wbs/static/brand/ birdportal/shared/brand/
 # Set for :edge images only; the version it completes is in birdportal/__init__.py
