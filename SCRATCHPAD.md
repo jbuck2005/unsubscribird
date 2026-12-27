@@ -5,6 +5,28 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-27: Pages only get a rough place
+
+**Changed:** `dev/station-rough-place`. The pages had my latitude and longitude as typed in Settings, for light and dark by sunrise and sunset. They now get them to the nearest 2 degrees. The theme still follows the sun, a few minutes off at most here.
+**Checked:** 430 tests pass. The theme script works in Chromium with the new attribute. Not on the station yet.
+**Next:** Merged into edge (#112). Then look at the theme button's times on the station. Add the changelog line when the next version is staged.
+
+---
+
+## 2026-12-27: Portal sign-in limits and the collection book
+
+**Changed:** `dev/portal-signin-book`. A device I signed in on before keeps its own count of wrong passwords, so wrong tries by others with my username don't keep me out there. A visit the station takes back loses its picture in the collection book at once.
+**Checked:** 430 tests pass, two of them new. Not tried in a real browser on the server yet.
+**Next:** Merged into edge (#111). Then update the portal on the server and sign in once on each device, before tagging portal-v0.1.0.
+
+---
+
+## 2026-12-27: Dependency updates (PRs 108 and 109)
+- Checked both Dependabot PRs. 108 (portal: fastapi, uvicorn, python-multipart) is sound.
+- 109 (station) went into edge as it was, so the Dockerfile fix followed in #110: the torch version was written in two places, so the image would have ended up with the GPU build. The Dockerfile now reads it from requirements-ml.txt.
+- Old and new versions give matching detections and embeddings with the same test weights, and an older trained model still loads with the same answers.
+- Status: merged into edge (#108, #109, #110), not part of 0.32.0. The image has the CPU build of torch 2.16.0. Next: watch real visits on edge, since the updates aren't proven on those yet. Later: move training off scikit-learn's deprecated `C` setting before 1.14.
+
 ## 2026-12-27: Stricter email check on portal invitations
 
 **Changed:** `dev/portal-email-check`. The invitation form refuses addresses with two dots in a row or a dot at the end of the domain. Nothing else changes.
