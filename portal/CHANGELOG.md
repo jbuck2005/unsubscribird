@@ -20,6 +20,8 @@ The first version. It needs a station of version 0.32.0 or newer.
 * **Wrong bird?** marks a visit on the station's Review page. **Remove** deletes it from the portal for everybody.
 * **Invitations.** An admin invites people from the People page. A temporary login works once, for 7 days, and only leads
   to choosing a username and password.
+* **Wrong passwords are limited** per visitor and per username. A device you signed in on before keeps a count of
+  its own, so other people's wrong tries with your username don't keep you out there.
 * **Two-step login** with any authenticator app, and recovery codes. Admins have to use it.
   Password managers that keep the codes, such as Bitwarden, can fill them in,
   and know whose password it is when it is changed or asked for again.
