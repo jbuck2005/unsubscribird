@@ -5,6 +5,14 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-27: Let Bitwarden offer the portal's sign-in code
+
+**Changed:** `dev/portal-code-autofill`. Firefox hides `autocomplete="one-time-code"` from extensions, so Bitwarden saw the portal's code field as plain text. The code fields now have the id `totp`, which Bitwarden knows.
+**Checked:** all tests pass, and Bitwarden's own rule for code fields accepts the new page in Firefox and not the old one. Not proven yet: the extension itself on the live portal.
+**Next:** Merged into edge (#103). Update the portal, then sign in once with Bitwarden.
+
+---
+
 ## 2026-12-27: Portal catches up with the station's pages
 - A bird's picture can now be chosen on the portal, in the book or on the bird's card. The station takes it over and crops it.
 - Added what else was missing: the birds' cards, sort buttons, feeder filter, colour dots, "Learn about" links, visit count, temperature, light/dark button, name suggestions for "Wrong bird?", and the station's own name.
