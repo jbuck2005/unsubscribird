@@ -248,7 +248,7 @@ at the same host name is counted as another site). Clips, frames and `/api/publi
 default: as soon as the station names a bird from the species list, before anyone has looked, so a clip of a
 person the model took for a bird would show too), *confirmed* (only visits you have labelled) or *login* (nothing:
 the kids' page asks for the password as well, and so do Home Assistant's links to the pictures).
-**A person at the feeder:** press **Human (h)** on Review, which labels the visit **Person** (in the species list of every station). Such a visit is never
+**A person at the feeder:** press **Human (h)** on Review, which labels the visit **Person** (in the species list of every station). It is saved at once, without Confirm. Such a visit is never
 shown without a login in any of the three settings, is never sent to a portal (one already there is taken away at
 the next pass), and loses its clip like an Empty one (`UNSUB_EMPTY_CLIP_DAYS`). Home Assistant gets no picture of
 a visit the station itself named Person; a picture it was sent before you changed the label stays as its last bird
@@ -264,8 +264,10 @@ login are marked `Cache-Control: private, no-store`; the public counts are kept 
 `UNSUB_PUBLIC_CACHE_SECONDS` (default 5, 0 = off), so a new visit can take that long to show. The app answers only to `UNSUB_HOST`, `UNSUB_PUBLIC_URL`'s host, localhost and `UNSUB_ALLOWED_HOSTS`. Old links redirect
 (`/?visit=` to `/admin?visit=`, `/gallery` to the kids' page, `/dataset` and so on to `/admin/...`).
 
-All pages are light from sunrise to sunset at `UNSUB_LAT`/`UNSUB_LON` (default Ottawa) and dark otherwise, worked out in
-the browser. The ☀️/🌙 button cycles Auto, Light and Dark, remembered per device.
+All pages are light from sunrise to sunset near `UNSUB_LAT`/`UNSUB_LON` (default Ottawa) and dark otherwise, worked out
+in the browser. The pages only get that place to the nearest 2 degrees, an area some 200 km across, so the change can
+be up to a quarter of an hour off, and more in the far north. The ☀️/🌙 button cycles Auto, Light and Dark, remembered
+per device.
 
 ## HTTPS and running under a path
 

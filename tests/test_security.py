@@ -4,6 +4,7 @@ import os
 import subprocess
 import time
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 from fastapi.responses import PlainTextResponse
@@ -500,7 +501,12 @@ def test_logging_out_ends_the_session_for_copies_of_the_cookie_too():
     you = logged_in()
     copy = you.cookies.get(main.COOKIE)
     other = logged_in()                                          # another device stays logged in
-    assert you.get("/logout").status_code == 303
+    assert you.get("/logout").status_code == 303                 # a link, as another site could make you follow
+    assert you.get("/api/stats").status_code == 200              # ...logs nobody out
+    assert you.post("/logout", headers={"Origin": "https://evil.example"}).status_code == 403
+    assert you.get("/api/stats").status_code == 200
+    assert 'method="post" action="/logout"' in you.get("/admin").text
+    assert you.post("/logout").status_code == 303                # only the button does
     thief = anonymous()
     thief.cookies.set(main.COOKIE, copy)
     assert thief.get("/api/stats").status_code == 401
@@ -599,3 +605,10 @@ def test_the_server_takes_no_forwarding_headers_on_trust(monkeypatch, tmp_path):
     monkeypatch.setattr(start.os, "execvp", lambda f, args: seen.extend(args))
     start.main()
     assert "--no-proxy-headers" in seen and "--proxy-headers" not in seen and "--forwarded-allow-ips" not in seen
+
+
+def test_review_saves_a_person_at_once():
+    """"Human (h)" on Review saves the label right away, button and key: a person isn't shown until Confirm."""
+    js = (Path(main.__file__).parent / "static" / "app.js").read_text()
+    assert 'if (a === "Person") this.save(v, el);' in js
+    assert 'else if (k === "h") { this.pickSpecies(v, el, "Person"); this.save(v, el); }' in js

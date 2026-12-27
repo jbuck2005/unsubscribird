@@ -28,6 +28,8 @@ DAY = 86400
 INVITE_S = 7 * DAY
 STEP_S = 15 * 60               # to choose a username and password, or to type a code
 SESSION_S = 90 * DAY           # since the last visit: each one starts it again
+DEVICE_S = 365 * DAY           # how long a device that signed in is known as its viewer's
+DEVICES = 20                   # known devices kept per viewer, the newest
 MIN_PASSWORD = 12
 MAX_PASSWORD = 200
 RECOVERY_CODES = 8
@@ -60,6 +62,8 @@ CREATE TABLE IF NOT EXISTS tries (id INTEGER PRIMARY KEY, who TEXT NOT NULL, at 
 CREATE INDEX IF NOT EXISTS tries_who ON tries(who);
 CREATE TABLE IF NOT EXISTS recovery (
     viewer INTEGER NOT NULL REFERENCES viewers(id) ON DELETE CASCADE, hash TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS devices (       -- devices a viewer signed in on: they keep their own count of wrong passwords
+    hash TEXT PRIMARY KEY, viewer INTEGER NOT NULL REFERENCES viewers(id) ON DELETE CASCADE, expires REAL NOT NULL);
 """
 # name is the username the viewer chose; person is what whoever runs the portal called them in the invite.
 VIEWER_COLUMNS = {"person": "TEXT COLLATE NOCASE", "totp": "TEXT", "totp_new": "TEXT", "totp_last": "INTEGER NOT NULL DEFAULT 0",
@@ -234,6 +238,7 @@ class Store:
                           (name, stored, time.time(), r["person"], r["admin"]))
                 viewer = c.execute("SELECT id FROM viewers WHERE person=?", (r["person"],)).fetchone()["id"]
                 c.execute("DELETE FROM sessions WHERE viewer=?", (viewer,))
+                c.execute("DELETE FROM devices WHERE viewer=?", (viewer,))
         except sqlite3.IntegrityError:
             raise NameTaken from None
         return viewer
@@ -259,6 +264,7 @@ class Store:
         with self.tx() as c:
             c.execute("UPDATE viewers SET password=? WHERE id=?", (stored, viewer))
             c.execute("DELETE FROM sessions WHERE viewer=? AND hash != ?", (viewer, digest(keep)))
+            c.execute("DELETE FROM devices WHERE viewer=?", (viewer,))      # a lost device isn't known any more
 
     def start_step(self, kind: str, ref: str) -> str:
         """Remember for a few minutes that a password was right, while the next page of the sign-in is open."""
@@ -298,6 +304,26 @@ class Store:
     def sign_out(self, token: str) -> None:
         with self.tx() as c:
             c.execute("DELETE FROM sessions WHERE hash=?", (digest(token),))
+
+    # ---- devices a viewer signed in on --------------------------------------------------------------------
+    # Wrong passwords are counted per username, so that guessing from many addresses stops too. A device that signed
+    # in as that viewer before has a count of its own, and other people's wrong tries don't hold it up. The mark
+    # opens nothing: it only says which count a try belongs to.
+    def remember_device(self, viewer: int) -> str:
+        token, now = secrets.token_urlsafe(32), time.time()
+        with self.tx() as c:
+            c.execute("DELETE FROM devices WHERE expires < ?", (now,))
+            c.execute("INSERT INTO devices VALUES (?,?,?)", (digest(token), viewer, now + DEVICE_S))
+            c.execute("""DELETE FROM devices WHERE viewer=? AND hash NOT IN
+                         (SELECT hash FROM devices WHERE viewer=? ORDER BY expires DESC, rowid DESC LIMIT ?)""",
+                      (viewer, viewer, DEVICES))
+        return token
+
+    def known_device(self, token: str | None, name: str) -> str | None:
+        """What to count this device's tries by, when it signed in before as the viewer with this username."""
+        r = token and self.one("""SELECT d.hash FROM devices d JOIN viewers v ON v.id=d.viewer
+                                  WHERE d.hash=? AND v.name=? AND d.expires > ?""", digest(token), name, time.time())
+        return r["hash"] if r else None
 
     # ---- two-step login ---------------------------------------------------------------------------------
     def two_step(self, viewer: int) -> bool:
@@ -370,6 +396,7 @@ class Store:
 
     def sign_out_everywhere(self, person: str) -> int:
         with self.tx() as c:
+            c.execute("DELETE FROM devices WHERE viewer=(SELECT id FROM viewers WHERE person=?)", (person,))
             return c.execute("DELETE FROM sessions WHERE viewer=(SELECT id FROM viewers WHERE person=?)", (person,)).rowcount
 
     def remove_viewer(self, person: str) -> bool:
@@ -557,7 +584,7 @@ class Store:
         clips or collection book: the station has those. No sign-ins and open invites either, so an old copy brings none back."""
         with closing(sqlite3.connect(":memory:")) as copy:
             self.conn().backup(copy)
-            for table in ("visits", "book", "extras", "feedback", "sessions", "steps", "invites", "tries"):
+            for table in ("visits", "book", "extras", "feedback", "sessions", "steps", "invites", "tries", "devices"):
                 copy.execute(f"DELETE FROM {table}")
             copy.execute("DELETE FROM meta WHERE key='portal_id'")   # restored, it is a new portal to the station
             copy.commit()

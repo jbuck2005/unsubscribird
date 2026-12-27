@@ -23,6 +23,8 @@ first viewer.
   on.
 - **Invitations from the site.** An admin invites people from the People page, and each viewer chooses their own
   username and password. Two-step login is there for everybody, and admins have to use it.
+- **Limits on wrong passwords,** for each visitor and each username. A device you signed in on before has a count of its
+  own, so somebody else's wrong tries don't lock you out there.
 - **Viewers can help.** "Wrong bird?" sends a visit back to the station's Review page, and Remove deletes one from the
   portal.
 - **A firewall in front**, ready-made images for amd64 and arm64, and a backup of the logins.
@@ -40,6 +42,7 @@ feeder. Bitwarden fills in the sign-in code there.
 - **Restoring a backup** has only been tried on a test system.
 - **Password managers when you change a password.** Bitwarden's extension on the Account and People pages, and
   Chrome's own password manager, haven't been tried.
+- **The separate count for your own devices** has only been tested with made-up sign-ins.
 - **Safari on an iPhone** hasn't been tried.
 - **The arm64 images** are built, but haven't been run on an arm64 server.
 - **The firewall in blocking mode** has only been tested with made-up visits. It starts in logging mode: follow the

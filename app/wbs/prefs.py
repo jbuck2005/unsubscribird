@@ -98,8 +98,8 @@ PREFS = (
          "Stationary: a complete, timed count from the first visit to the last. Incidental: just the birds seen.",
          "choice", choices=(("stationary", "Stationary"), ("incidental", "Incidental"))),
     Pref("region", "Location", "Region", "Told to LM Studio, to help it pick likely species.", "str"),
-    Pref("sun_lat", "Location", "Latitude", "For sunrise and sunset.", "float", -90, 90),
-    Pref("sun_lon", "Location", "Longitude", "West is negative.", "float", -180, 180),
+    Pref("sun_lat", "Location", "Latitude", "For sunrise and sunset, and eBird. Pages only get it to the nearest 2 degrees.", "float", -90, 90),
+    Pref("sun_lon", "Location", "Longitude", "West is negative. Pages only get it to the nearest 2 degrees.", "float", -180, 180),
 )
 BY_KEY = {p.key: p for p in PREFS}
 

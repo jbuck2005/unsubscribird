@@ -36,7 +36,9 @@ header { display: flex; align-items: center; gap: 24px; padding: 10px 20px; back
 .brand img { width: 34px; height: 34px; display: block; }
 .wordmark .un { color: var(--brand-un); } .wordmark .sub { color: var(--brand-sub); } .wordmark .bird { color: var(--brand-bird); }
 nav { display: flex; align-items: center; flex: 1; min-width: 0; }
-nav a:hover { color: var(--hover); }
+nav a:hover, nav form button:hover { color: var(--hover); }
+nav form { display: inline; margin: 0; }
+nav form button { font: inherit; color: var(--muted); background: none; border: 0; cursor: pointer; margin-right: 16px; padding: 4px 0; }
 nav a { color: var(--muted); text-decoration: none; margin-right: 16px; padding: 4px 0; }
 nav a.on { color: var(--text); border-bottom: 2px solid var(--accent); }
 .ver { margin-left: auto; color: var(--muted); font-size: 12px; }
@@ -221,6 +223,8 @@ pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8p
     background: var(--panel); border-bottom: 1px solid var(--line); box-shadow: 0 8px 20px rgba(0,0,0,.15); padding: 4px 0; }
   header.open nav { display: flex; }
   nav a { margin: 0; padding: 11px 20px; font-size: 16px; }
+  nav form { display: block; }
+  nav form button { margin: 0; padding: 11px 20px; font-size: 16px; width: 100%; text-align: left; }
   nav a.on { border-bottom: 0; background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
   .ver { margin: 4px 0 0; padding: 8px 20px 6px; border-top: 1px solid var(--line); }
 

@@ -30,13 +30,14 @@ from starlette.concurrency import run_in_threadpool
 
 from . import invitation, totp, version_label
 from .config import settings
-from .store import KINDS, MAX_PASSWORD, MIN_PASSWORD, SESSION_S, STEP_S, VISIT_ID, Busy, NameTaken, Store
+from .store import DEVICE_S, KINDS, MAX_PASSWORD, MIN_PASSWORD, SESSION_S, STEP_S, VISIT_ID, Busy, NameTaken, Store
 
 HERE = Path(__file__).resolve().parent
 SHARED = next(p for p in (HERE / "shared", HERE.parents[1] / "app/wbs/static") if p.is_dir())   # image, or the repo
 LOG = logging.getLogger("portal")
 COOKIE = "__Host-portal"        # the prefix makes browsers insist on HTTPS and on this exact address
 STEP = "__Host-portal-step"     # half-way through signing in: opens nothing but the next page
+DEVICE = "__Host-portal-device" # this device signed in before: opens nothing, see Store.known_device
 MAX_PHOTO = 5_000_000
 USERNAME = re.compile(r"[\w.@ -]{3,40}")
 EASY = {"password", "passwort", "motdepasse", "qwerty", "azerty", "letmein", "welcome", "123456789", "12345678", "123456",
@@ -71,6 +72,7 @@ store = Store(settings.data, settings.keep_days, settings.max_bytes)
 by_visitor, by_key, by_name = Limit("visitor", 10, 900), Limit("key", 10, 900), Limit("name", 30, 3600)
 by_code, by_flag, by_remove = Limit("code", 5, 900), Limit("flag", 60, 3600), Limit("remove", 20, 3600)
 by_picture = Limit("picture", 60, 3600)
+by_device = Limit("device", 10, 900)
 
 
 @asynccontextmanager
@@ -101,17 +103,18 @@ def visitor(request: Request) -> str:
 
 @app.middleware("http")
 async def guard(request: Request, call_next):
-    path = request.url.path
+    path = request.scope["path"]      # what routing uses, not an address rebuilt from the client's Host header
     host = request.headers.get("host", "").lower().removesuffix(":443")
     if host != settings.address and path != "/healthz":
         return JSONResponse({"detail": "unknown address"}, 421)
     station = path.startswith("/api/station/")
     if station:
-        if await run_in_threadpool(by_key.full, visitor(request)):
-            return JSONResponse({"detail": "too many tries"}, 429)
+        # The right key always gets in: wrong ones from the same address (a shared one, or an old key still set
+        # somewhere) must not hold the station up. The key is 32 random bytes, far too long to guess.
         kind, _, key = request.headers.get("authorization", "").partition(" ")
         if kind.lower() != "bearer" or not await run_in_threadpool(store.station_key_ok, key.strip()):
-            await run_in_threadpool(by_key.take, visitor(request))
+            if await run_in_threadpool(by_key.take, visitor(request)) is None:
+                return JSONResponse({"detail": "too many tries"}, 429)
             return JSONResponse({"detail": "wrong key"}, 401)
     elif request.method not in ("GET", "HEAD") and request.headers.get("origin") != settings.url:
         return JSONResponse({"detail": "this request came from another site"}, 403)
@@ -168,6 +171,7 @@ def go(to: str, session: int | None = None, step: str | None = None) -> Redirect
     r = RedirectResponse(to, 303)
     if session is not None:
         r.set_cookie(COOKIE, store.sign_in(session), max_age=SESSION_S, **SAFE)
+        r.set_cookie(DEVICE, store.remember_device(session), max_age=DEVICE_S, **SAFE)
     if step is None:
         r.delete_cookie(STEP, path="/", secure=True, httponly=True)
     else:
@@ -188,7 +192,12 @@ def login_page(request: Request):
 def login(request: Request, name: Annotated[str, Form(max_length=80)] = "",
           password: Annotated[str, Form(max_length=MAX_PASSWORD)] = ""):
     name = " ".join(name.split())
-    tries = by_visitor.take(visitor(request)), by_name.take(name.casefold())
+    # A try the visitor's own limit refuses counts against nobody else. Then the username's limit, which also stops
+    # guessing from many addresses; a device that signed in as this viewer before has its own instead.
+    if (first := by_visitor.take(visitor(request))) is None:
+        return page(request, "login.html", 429, error=TOO_MANY)
+    device = store.known_device(request.cookies.get(DEVICE), name)
+    tries = first, by_device.take(device) if device else by_name.take(name.casefold())
     if None in tries:
         return page(request, "login.html", 429, error=TOO_MANY)
     match store.check_login(name, password):
@@ -679,7 +688,7 @@ def put_visit(visit: Visit, body: VisitIn):
 @app.delete("/api/station/visits/{visit}")
 def delete_visit(visit: Visit):
     store.drop_visit(visit, for_good=False)
-    store.drop_choices()
+    store.unbook(visit)      # its picture in the collection book goes now, not with the station's next book
     return {"ok": True}
 
 
