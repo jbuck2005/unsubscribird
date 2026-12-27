@@ -5,6 +5,13 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-27: Portal catches up with the station's pages
+- A bird's picture can now be chosen on the portal, in the book or on the bird's card. The station takes it over and crops it.
+- Added what else was missing: the birds' cards, sort buttons, feeder filter, colour dots, "Learn about" links, visit count, temperature, light/dark button, name suggestions for "Wrong bird?", and the station's own name.
+- The station sends small copies of the other kept frames for visits on the portal. They are deleted with their visit.
+- 425 tests pass, and the real containers passed the Portal workflow with the firewall blocking. Not tried yet with real visits, in Firefox or on an iPhone.
+- Merged into edge (#102). Next: update the station that feeds the portal and the portal on the server.
+
 ## 2026-12-26: Human button on Review
 
 **Changed:** `dev/review-human-button`. The Unknown bird button on a Review card is now Human (h). It sets the private Person label. Unknown bird is still in the species box, and old labels stay as they are. Bird-boxed frames no longer start ticked for a Person visit.
