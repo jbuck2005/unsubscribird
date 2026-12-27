@@ -234,6 +234,19 @@ def test_password_managers_recognize_the_code_field(store):
         assert 'id="totp"' in field and 'autocomplete="one-time-code"' in field and page.count('id="totp"') == 1
 
 
+def test_password_managers_know_whose_password_it_is(store):
+    """A page that asks for a password again also has the username, in a text field: they pass over type="hidden"."""
+    c = viewer(store)
+    store.make_admin("Robin")
+    turn_on(c, store)
+    for path, forms in (("/account", 2), ("/people", 1)):
+        text = c.get(path).text
+        names = re.findall(r'<input [^>]*autocomplete="username"[^>]*>', text)
+        assert len(names) == text.count('autocomplete="current-password"') == forms, path
+        assert all('value="Robin"' in n and " hidden>" in n and "type=" not in n for n in names), path
+    assert "Current password" in c.get("/account").text
+
+
 def test_a_new_password_does_not_get_around_two_step_login(store):
     turn_on(viewer(store), store)
     login, temporary = store.invite("Robin")

@@ -6,6 +6,7 @@
   <h2>People</h2>
   {% if locked %}
   <form method="post" action="/people/open">
+    <input name="username" value="{{ viewer }}" autocomplete="username" readonly hidden>
     <label>Your password <input type="password" name="password" autocomplete="current-password" maxlength="200" required autofocus></label>
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
     <button>Open</button>
