@@ -5,6 +5,14 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-27: Stricter email check on portal invitations
+
+**Changed:** `dev/portal-email-check`. The invitation form refuses addresses with two dots in a row or a dot at the end of the domain. Nothing else changes.
+**Checked:** 428 tests pass.
+**Next:** Merged into edge (#107). Then the 0.32.0 merge into main can go on.
+
+---
+
 ## 2026-12-27: Staged 0.32.0 and the portal's 0.1.0
 
 **Changed:** `dev/release-0.32.0`. Version bump, changelog and release notes for the station, and finished notes for the first portal release. No change in behaviour.
