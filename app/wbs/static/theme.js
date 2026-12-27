@@ -1,9 +1,10 @@
 "use strict";
-// Light by day, dark by night: follows sunrise/sunset at the feeder (lat/lon on <html data-lat data-lon>).
+// Light by day, dark by night: follows sunrise/sunset near the feeder. The page only knows a rough place, the nearest
+// even degrees (<html data-sun="lat,lon">), so the times here are close but don't show where the feeder is.
 // The ☀/🌙 button cycles Auto → Light → Dark; the choice is kept per device (default: the Settings page).
 (function () {
   const root = document.documentElement;
-  const lat = parseFloat(root.dataset.lat || "45.42"), lon = parseFloat(root.dataset.lon || "-75.70");
+  const [lat, lon] = (root.dataset.sun || "46,-76").split(",").map(parseFloat);
   // Saved choices were wbs.* before 0.29: move them to unsub.* once, so nobody loses theirs. (This file loads first.)
   try {
     for (const k of ["theme", "kidsSort", "datasetSort"]) {

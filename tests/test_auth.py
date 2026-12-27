@@ -142,12 +142,27 @@ def test_public_day_shows_visits_without_a_clip():
     assert c.get(f"/clips/{trace}/x.mp4").status_code == 404     # there is no clip to play
 
 
-def test_pages_carry_the_theme_script_and_location():
+def test_pages_carry_the_theme_script_and_only_a_rough_place(monkeypatch):
+    """Light and dark follow the sun near the feeder. No page, script or public answer has the place from Settings:
+    only the nearest even degrees."""
+    monkeypatch.setattr(settings, "sun_lat", 44.3172)
+    monkeypatch.setattr(settings, "sun_lon", -78.6519)
     c = TestClient(main.app)
-    for path in ("/", "/login", "/admin/model"):
-        t = c.get(path).text
-        assert "/static/theme.js" in t and f'data-lat="{settings.sun_lat}"' in t and 'id="theme-toggle"' in t or path == "/login"
-    assert c.get("/static/theme.js").status_code == 200
+    pages = [c.get(p) for p in ("/", "/login", "/collection")] + [c.get(p) for p in ("/admin/model", "/admin")]
+    for r in pages:
+        assert r.status_code == 200 and "/static/theme.js" in r.text and 'data-sun="44,-78"' in r.text
+        assert 'id="theme-toggle"' in r.text or r.url.path == "/login"
+    seen = pages + [c.get(p) for p in ("/static/theme.js", "/static/kids.js", "/api/public/day", "/api/public/species",
+                                       "/api/public/collection", "/healthz")]
+    for r in seen:
+        assert r.status_code == 200
+        for secret in ("44.3", "78.6", "data-lat", "data-lon"):
+            assert secret not in r.text, (r.url.path, secret)
+    for (lat, lon), rough in {(45.42, -75.70): "46,-76", (-33.87, 151.21): "-34,152", (0.4, -0.4): "0,0",
+                              (89.9, 179.9): "90,180", (51.0, -1.0): "52,0"}.items():
+        monkeypatch.setattr(settings, "sun_lat", lat)
+        monkeypatch.setattr(settings, "sun_lon", lon)
+        assert settings.sun_rough == rough
 
 
 def test_kids_wrong_bird_uses_the_review_species_picker():

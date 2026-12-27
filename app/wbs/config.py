@@ -112,6 +112,13 @@ class Settings:
     # Where the feeder is: light theme from sunrise to sunset there (default Ottawa).
     sun_lat: float = field(default_factory=lambda: float(_env("UNSUB_LAT", "45.42")))
     sun_lon: float = field(default_factory=lambda: float(_env("UNSUB_LON", "-75.70")))
+
+    @property
+    def sun_rough(self) -> str:
+        """The only place the pages get: the nearest even degrees, an area some 200 km across. Light and dark are
+        worked out in the browser from it, at most a quarter of an hour off at most latitudes. The exact place stays
+        on the station, and so do sunrise and sunset there, which would give it away as well."""
+        return f"{round(self.sun_lat / 2) * 2},{round(self.sun_lon / 2) * 2}"
     # The camera wakes up dark (or washed out) for ~1.5 s (settled by 1.5 s in testing). Each clip is
     # cut once, in place, right after download and before frames are picked (visits.clip_cut records it), at the
     # first keyframe at or after this many seconds (no re-encode; the camera's keyframes are 2 s apart).
