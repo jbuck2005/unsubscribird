@@ -16,7 +16,7 @@
   <div class="qr">{{ qr|safe }}</div>
   <p class="codes">{{ secret }}</p>
   <form method="post" action="/account/two-step/on">
-    <label>The code the app shows <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required></label>
+    <label>The code the app shows <input id="totp" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required></label>
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
     <button>Turn on</button>
   </form>

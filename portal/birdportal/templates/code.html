@@ -4,7 +4,8 @@
   <img src="/shared/brand/mark-192.png" alt="">
   <h1>{{ brand.wordmark(site) }}</h1>
   <form method="post" action="/code">
-    <label>Code from your authenticator app <input name="code" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="40" required autofocus></label>
+    {# The id is for password managers: Firefox doesn't pass "one-time-code" on to scripts, so Bitwarden goes by names. #}
+    <label>Code from your authenticator app <input id="totp" name="code" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="40" required autofocus></label>
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
     <button>Sign in</button>
   </form>

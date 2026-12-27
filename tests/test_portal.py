@@ -224,6 +224,16 @@ def test_two_step_login(store):
     assert c2.post("/account/two-step/off", data={"password": PASSWORD}).status_code == 303 and not store.two_step(1)
 
 
+def test_password_managers_recognize_the_code_field(store):
+    """Firefox gives scripts "" for autocomplete="one-time-code", so Bitwarden there needs a name it knows, such as totp."""
+    c = viewer(store)
+    setting_up = c.post("/account/two-step", data={"password": PASSWORD}).text
+    turn_on(c, store)
+    for page in (setting_up, sign_in()[0].get("/code").text):
+        field = re.search(r'<input [^>]*name="code"[^>]*>', page)[0]
+        assert 'id="totp"' in field and 'autocomplete="one-time-code"' in field and page.count('id="totp"') == 1
+
+
 def test_a_new_password_does_not_get_around_two_step_login(store):
     turn_on(viewer(store), store)
     login, temporary = store.invite("Robin")
