@@ -21,6 +21,7 @@ The first version. It needs a station newer than 0.31.0.
 * **Invitations.** An admin invites people from the People page. A temporary login works once, for 7 days, and only leads
   to choosing a username and password.
 * **Two-step login** with any authenticator app, and recovery codes. Admins have to use it.
+  Password managers that keep the codes, such as Bitwarden, can fill them in.
 * **A firewall in front** (Caddy with Coraza and the OWASP Core Rule Set). It starts by only logging what it would block.
 * **Ready-made images** for amd64 and arm64: `unsubscribird-portal` and `unsubscribird-portal-web`.
 * **Backup and restore** of the logins and the station's key.
