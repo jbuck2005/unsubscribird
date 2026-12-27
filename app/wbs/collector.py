@@ -21,6 +21,7 @@ from typing import Any
 import paho.mqtt.client as mqtt
 import requests
 
+from . import feeders
 from . import frames as framelib
 from .config import Settings
 from .db import DB
@@ -39,6 +40,7 @@ NO_CLIP_GRACE_S = 30 * 60
 STILL_BIRD_SCORE = 0.3
 QUIET_RECHECK_DAYS = 7   # at start-up, unlabelled "nothing moved" visits this recent are looked at again
 MAX_CLIP_BYTES = 200 * 1024 * 1024
+MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024     # the camera's are about 200 kB
 # MQTT is input, not truth: a trace id becomes a folder name and a clip_url is appended to Home Assistant's address.
 TRACE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 CLIP_URL = re.compile(r"/local(/[A-Za-z0-9_-]+)+\.mp4")
@@ -70,6 +72,23 @@ def save_capped(src, path: Path) -> None:
             fh.write(chunk)
 
 
+def is_picture(data: bytes) -> bool:
+    """A JPEG or PNG of a sensible size that Pillow can read. MQTT is input: whatever arrives on the image topic
+    would otherwise be saved, served as a picture and handed to the models."""
+    if not data or len(data) > MAX_SNAPSHOT_BYTES:
+        return False
+    try:
+        import io
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as img:
+            if img.format not in ("JPEG", "PNG"):
+                return False
+            img.verify()
+        return True
+    except Exception:      # Pillow raises many kinds for a broken or oversized picture
+        return False
+
+
 def clip_due(v, now: float) -> bool:
     """True when the next clip download try for visit row v is due (see CLIP_RETRY_AT_S)."""
     attempts = v["attempts"]
@@ -90,6 +109,9 @@ class Collector:
         self.latest_image: dict[str, tuple[bytes, float]] = {}
         self.latest_trace: dict[str, str] = {}
         self.stats = {"mqtt": "starting", "messages": 0, "clips": 0, "last_error": ""}
+        self.wanted = feeders.wanted_list(settings.feeders)     # empty = every feeder
+        self._refused: set[tuple[str, Any]] = set()             # said so in the log, once per feeder and name
+        feeders.choose(db, self.wanted)
         self.stop = threading.Event()
         self.http = requests.Session()     # only fetches clips from Home Assistant (ha_url)
         # Passed on every clip GET (see clip_get): requests lets REQUESTS_CA_BUNDLE / CURL_CA_BUNDLE override a
@@ -123,7 +145,7 @@ class Collector:
 
     # ---- MQTT -----------------------------------------------------------
     def start(self) -> None:
-        c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="unsubscribird")
+        c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=self.s.ha_id)   # with one id, a broker drops the older
         if self.s.mqtt_user:
             c.username_pw_set(self.s.mqtt_user, self.s.mqtt_password)
         c.on_connect = self._on_connect
@@ -176,6 +198,10 @@ class Collector:
 
     # ---- handlers (also called directly by tests) -------------------------
     def on_image(self, serial: str, data: bytes) -> None:
+        if not is_picture(data):
+            if data:      # an empty message only clears the retained one
+                LOG.warning("Ignoring a snapshot that isn't a JPEG or PNG picture, or is over %d bytes", MAX_SNAPSHOT_BYTES)
+            return
         self.latest_image[serial] = (data, time.time())
         trace = self.latest_trace.get(serial)
         if trace:
@@ -187,6 +213,13 @@ class Collector:
         if not valid_trace(rec["trace_id"]):
             LOG.warning("Ignoring a visit with a bad trace id: %r", rec["trace_id"])
             return
+        if not feeders.accept(self.db, self.wanted, serial, rec.get("camera_name")):
+            self.latest_image.pop(serial, None)
+            name = feeders.clean_name(rec.get("camera_name"), serial)
+            if (serial, name) not in self._refused:
+                self._refused.add((serial, name))
+                LOG.info("Not collecting the feeder %s: it isn't in UNSUB_FEEDERS", repr(name) if name else "without a name")
+            return
         rec = {**rec, "serial": serial}
         if self.db.upsert_visit(rec):
             LOG.info("New visit %s at %s (Vicohome: %s)", rec["trace_id"], rec.get("time"), rec.get("bird"))
@@ -194,6 +227,8 @@ class Collector:
         self._attach_snapshot(serial, rec["trace_id"])
 
     def on_today(self, serial: str, today: dict[str, Any]) -> None:
+        if not feeders.accept(self.db, self.wanted, serial):
+            return      # not this station's, or its name isn't known yet: the bridge sends this list again
         for r in today.get("recent") or []:
             rec = record_from_recent(serial, r)
             if rec and self.db.upsert_visit(rec):

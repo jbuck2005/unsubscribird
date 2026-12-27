@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 import sqlite3
 import threading
 import time
@@ -10,7 +11,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-from .species import BIRDS, NON_BIRD
+from . import feeders
+from .species import BIRDS, NON_BIRD, PRIVATE
+
+# The other species in a visit, as a JSON list or NULL (visits v LEFT JOIN labels l): a person's once it is labelled,
+# until then the ones the station recognised.
+ALSO = "(CASE WHEN l.trace_id IS NULL THEN v.rec_also ELSE l.also END)"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS visits (
@@ -25,6 +31,16 @@ CREATE TABLE IF NOT EXISTS visits (
 );
 CREATE INDEX IF NOT EXISTS visits_ts ON visits(ts);
 CREATE INDEX IF NOT EXISTS visits_status ON visits(status);
+CREATE INDEX IF NOT EXISTS visits_serial ON visits(serial, ts);
+
+-- The feeders (cameras) visits come from, matched by serial number (feeders.py). name = the bridge's,
+-- own_name = a person's, which wins.
+CREATE TABLE IF NOT EXISTS feeders (
+    id INTEGER PRIMARY KEY,
+    serial TEXT NOT NULL UNIQUE,
+    name TEXT, own_name TEXT,
+    created REAL NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS frames (
     id INTEGER PRIMARY KEY,
@@ -88,6 +104,11 @@ CREATE TABLE IF NOT EXISTS species (
 """
 
 
+def new_pid() -> str:
+    """A visit's public name: 16 random letters and digits, nothing of the camera's in it."""
+    return secrets.token_hex(8)
+
+
 class DB:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -104,6 +125,13 @@ class DB:
                 frame_id INTEGER PRIMARY KEY REFERENCES frames(id) ON DELETE CASCADE,
                 source TEXT NOT NULL, label TEXT, score REAL,
                 x1 REAL, y1 REAL, x2 REAL, y2 REAL, created REAL NOT NULL)""")
+            # Every animal the trained model named in a frame (birds.py). n=0 is the frame's main animal, whose box is in
+            # `detections` and whose features are in `embeddings`; n>=1 are others in the same frame, with their own
+            # box and crop features (data, one float32 vector).
+            c.execute("""CREATE TABLE IF NOT EXISTS frame_birds (
+                frame_id INTEGER NOT NULL REFERENCES frames(id) ON DELETE CASCADE, n INTEGER NOT NULL,
+                source TEXT, label TEXT, score REAL, x1 REAL, y1 REAL, x2 REAL, y2 REAL, data BLOB,
+                species TEXT, confidence REAL, model TEXT, PRIMARY KEY (frame_id, n))""")
             lcols = {r[1] for r in c.execute("PRAGMA table_info(labels)")}
             if "checked" not in lcols:   # 0.12: when a person last confirmed this label is right
                 c.execute("ALTER TABLE labels ADD COLUMN checked REAL")
@@ -127,11 +155,17 @@ class DB:
             ecols = {r[1] for r in c.execute("PRAGMA table_info(embeddings)")}
             if "version" not in ecols:   # 0.9: version 2 adds a bird-crop view
                 c.execute("ALTER TABLE embeddings ADD COLUMN version INTEGER NOT NULL DEFAULT 1")
+            # 0.32: visits sent to the viewing portal (portal.py). id = its random name there; state: new, sent, refused
+            # (tried again when it changes), or removed (by a viewer or the portal's age limit: never sent again).
+            c.execute("""CREATE TABLE IF NOT EXISTS portal_visits (
+                trace_id TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, portal TEXT NOT NULL, digest TEXT NOT NULL,
+                state TEXT NOT NULL)""")
             c.execute("""CREATE TABLE IF NOT EXISTS prefs (
                 key TEXT PRIMARY KEY, value TEXT NOT NULL, updated REAL NOT NULL)""")
             vcols = {r[1] for r in c.execute("PRAGMA table_info(visits)")}
             for col, typ in (("rec_species", "TEXT"), ("rec_source", "TEXT"), ("rec_conf", "REAL"),
                              ("rec_guess", "TEXT"), ("rec_at", "REAL"),
+                             ("rec_also", "TEXT"),   # other species recognised in the visit (JSON list; birds.py)
                              ("activity", "REAL"), ("quiet", "INTEGER NOT NULL DEFAULT 0"),
                              ("excluded", "INTEGER NOT NULL DEFAULT 0"),
                              ("clip_cut", "REAL"),    # 0.15.1: seconds cut from the clip's start (NULL = not yet)
@@ -142,6 +176,11 @@ class DB:
                              ("triage", "TEXT"), ("triaged", "REAL")):
                 if col not in vcols:  # 0.5: live recognition result published to Home Assistant
                     c.execute(f"ALTER TABLE visits ADD COLUMN {col} {typ}")
+            feeders.backfill(c)
+            fcols = {r[1] for r in c.execute("PRAGMA table_info(feeders)")}
+            if "collected" not in fcols:   # 0.32: a station can collect only some feeders (UNSUB_FEEDERS)
+                c.execute("ALTER TABLE feeders ADD COLUMN collected INTEGER NOT NULL DEFAULT 1")
+                c.execute("ALTER TABLE feeders ADD COLUMN wanted TEXT")   # the UNSUB_FEEDERS entry it matched
             scols = {r[1] for r in c.execute("PRAGMA table_info(species)")}
             if "portrait_frame" not in scols:   # 0.31: the frame a person chose as the species' picture
                 c.execute("ALTER TABLE species ADD COLUMN portrait_frame INTEGER")
@@ -149,6 +188,18 @@ class DB:
                 c.executemany("INSERT INTO species(name, scientific, kind, note) VALUES (?,?,?,?)",
                               [(n, s, "other", note) for n, s, note in NON_BIRD] +
                               [(n, s, "bird", "") for n, s in BIRDS])
+            # 0.32: the label for a person at the feeder, also in a species list made before there was one. If someone
+            # added their own "person" (any capitals), that one stays and is treated the same (main.NOT_PRIVATE).
+            if not c.execute("SELECT 1 FROM species WHERE LOWER(name)=LOWER(?)", (PRIVATE,)).fetchone():
+                c.execute("INSERT INTO species(name, scientific, kind, note) VALUES (?,?,?,?)",
+                          (PRIVATE, "", "other", next(note for n, _, note in NON_BIRD if n == PRIVATE)))
+            # 0.32: the name pages without a login know a visit by (random). The trace id is the camera cloud's own
+            # and stays on pages that need the login.
+            if "pid" not in vcols:
+                c.execute("ALTER TABLE visits ADD COLUMN pid TEXT")
+            for r in c.execute("SELECT trace_id FROM visits WHERE pid IS NULL").fetchall():
+                c.execute("UPDATE visits SET pid=? WHERE trace_id=?", (new_pid(), r[0]))
+            c.execute("CREATE UNIQUE INDEX IF NOT EXISTS visits_pid ON visits(pid)")
 
     def conn(self) -> sqlite3.Connection:
         c = getattr(self._local, "conn", None)
@@ -183,15 +234,16 @@ class DB:
             new = c.execute("SELECT 1 FROM visits WHERE trace_id=?", (rec["trace_id"],)).fetchone() is None
             if new:
                 c.execute("""INSERT INTO visits(trace_id, serial, camera, ts, time, vicohome_bird, vicohome_conf,
-                             period, clip_url, created) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                             period, clip_url, created, pid) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                           (rec["trace_id"], rec.get("serial"), rec.get("camera_name"), rec["timestamp"],
                            rec.get("time"), rec.get("bird"), rec.get("confidence"), rec.get("period"),
-                           rec.get("clip_url"), time.time()))
+                           rec.get("clip_url"), time.time(), new_pid()))
             else:
                 c.execute("""UPDATE visits SET clip_url=COALESCE(?, clip_url),
                              vicohome_bird=COALESCE(?, vicohome_bird), vicohome_conf=COALESCE(?, vicohome_conf)
                              WHERE trace_id=?""",
                           (rec.get("clip_url"), rec.get("bird"), rec.get("confidence"), rec["trace_id"]))
+            feeders.note(c, rec.get("serial"), rec.get("camera_name"))
             return new
 
     def set_visit(self, trace_id: str, **fields: Any) -> None:

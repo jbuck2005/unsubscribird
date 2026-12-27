@@ -27,7 +27,7 @@ camera ──upload──> Vicohome cloud ──REST + HLS──> ha-vicohome-br
 | **Open-source WebRTC client**: [averagenative/vicolocal](https://github.com/averagenative/vicolocal) (MIT) | Signalling for the camera's local WebRTC session, and the aiortc work-arounds. Its compact-SDP codec is vendored in the bridge as `vico_sdp.py`. |
 | **Live capture of the official app** | The compact ("KISS") SDP format: reference offer/answer pairs from the app's `SdpTransform.compressOfferToJson` / `decompressAnswerToSdp`, which the codec's unit tests check against. The captures stay local, because they contain account and device data. |
 | **Black-box polling and logs** | How the cloud lists visits (late, in overlapping windows), when clips are ready, and the 12 November 2026 change (below). Read from the bridge's own logs and Home Assistant's state, with credentials filtered out. |
-| **Measuring the camera's clips** with ffprobe and the frame picker | Clip lengths, keyframe spacing, the dark wake-up at the start, and motion thresholds (below). Done on real feeder clips, recorded as dated comments in the code. |
+| **Measuring the camera's clips** with ffprobe and the frame picker | Clip lengths, keyframe spacing, the dark wake-up at the start, and motion thresholds (below). Done on real feeder clips, and noted in the code comments. |
 | **A fake cloud** (`tests/e2e_fake_cloud.py` in the bridge) | End-to-end tests of login, device list, visit list and HLS playlists that grow after they look finished, without touching the real cloud. It checks our work-arounds; it is not evidence of how the real cloud behaves. |
 | **Comparing with the app** | The app showing 20-second videos when we had 2-second clips is what proved the short clips were our timing, not the camera. |
 
@@ -63,8 +63,8 @@ The country code sent in requests follows the host (`US` or `EU`).
   expire.
 - **Other calls** used by the microSD-card path: `/device/getWebrtcTicket` (the signalling ticket; the request
   identifies itself as the Android app) and `/library/showLocalTab` (whether the camera has a card).
-- **The cloud's own bird ID**: on our account, which has no subscription, every visit comes back "Unidentified"
-  (0 identified of 135 visits on 12 November 2026, for example). That is the gap un-subscribird fills.
+- **The cloud's own bird ID**: on an account without a subscription, every visit in testing came back
+  "Unidentified". That is the gap un-subscribird fills.
 
 ## Cloud clips (HLS) and the 12 November 2026 change
 
@@ -74,18 +74,17 @@ into an MP4 without re-encoding (ffmpeg `-c copy`, `aac_adtstoasc`, `+faststart`
 from there.
 
 Until 12 November 2026 the bridge treated a playlist as complete once it had a segment and `#EXT-X-ENDLIST`.
-**From 08:00 local time that day**, most saved clips were exactly 2.0 seconds (about 480 kB), while the app showed
-the same videos as 20 seconds:
+**From that day**, most saved clips were exactly 2.0 seconds (about 480 kB), while the app showed the
+same videos as 20 seconds:
 
-- the last full clip that morning was at 07:58:17 (20.0 s); from 08:00:31, most were 2.008 s;
+- the change was sudden: clips were full length (20.0 s) until then, and most were 2.008 s afterwards;
 - the cloud's own `period`, read at the same moment, also said 2 s, so it misled us at first;
 - the bridge's code hadn't changed since 9 November, so the change was on Vicohome's side;
 - some longer clips (9 to 18 s) still got through, which fits a race with the upload rather than a fixed limit.
 
 Our reading, which fits all of the above but was never watched live: the cloud now lists a visit, with a playlist
-that already ends, when only the first segment has been uploaded, and adds the rest later. We could not inspect a
-live playlist, because the bridge's container isn't reachable from Home Assistant's SSH add-on, and we don't run
-the cloud client outside it with the account's credentials.
+that already ends, when only the first segment has been uploaded, and adds the rest later. We have not
+inspected a live playlist.
 
 What we built:
 - **Bridge 0.3.5**: wait until a new visit's playlist is the same on two polls in a row, and about as long as
@@ -136,15 +135,15 @@ path to backfill clips the cloud only has part of (`receivedAllSlice` false).
 
 ## What the camera's clips look like
 
-Measured on real feeder clips; the dates are in the code comments where each number is used.
+Measured on real feeder clips.
 
 - **Length**: a full clip is about 20 seconds, ending sooner if the bird leaves (10 to 15 s is common).
 - **Keyframes**: every 2.007 s. A few clips have no keyframe until about 4 s.
-- **Dark wake-up**: the first ~1.5 s are dark or washed out while the camera wakes (settled by 1.5 s, measured
-  5 November 2026). un-subscribird cuts the clip at the first keyframe at or after 2 s, with no re-encode, and
-  leaves clips with a late keyframe whole.
-- **Motion**: un-subscribird's frame picker scores movement. On 55 clips (5 November 2026), every clip with a bird
-  scored at least 0.061, while 18 of 24 empty ones scored under 0.03, hence the 0.025 "nothing moved" threshold.
+- **Dark wake-up**: the first ~1.5 s are dark or washed out while the camera wakes (settled by 1.5 s).
+  un-subscribird cuts the clip at the first keyframe at or after 2 s, with no re-encode, and leaves clips with a
+  late keyframe whole.
+- **Motion**: un-subscribird's frame picker scores movement. On a set of test clips, every clip with a bird
+  scored at least 0.061, while most empty ones scored under 0.03, hence the 0.025 "nothing moved" threshold.
   A bird that sits still can score low, so a quiet clip's best frame goes to OWL-ViT first: it found the bird in
   every quiet clip that had one (scores 0.36 to 0.76) and nothing in the empty ones.
 
@@ -163,7 +162,7 @@ Measured on real feeder clips; the dates are in the code comments where each num
 | 2026-11-05 | Clip measurements: dark wake-up, keyframes, motion thresholds |
 | 2026-11-06 | ha-vicohome-bridge 0.3.0 |
 | 2026-11-08 | Retry when the cloud drops idle connections (0.3.1) |
-| 2026-11-12 | From 08:00, the cloud lists visits before their video is uploaded; diagnosed the same day; bridge 0.3.5 waits for whole clips; un-subscribird re-fetches clips that grew |
+| 2026-11-12 | The cloud starts listing visits before their video is uploaded; diagnosed the same day; bridge 0.3.5 waits for whole clips; un-subscribird re-fetches clips that grew |
 | 2026-11-13 | Bridge 0.3.6 hourly repair; 0.4.0 microSD backfill over the camera's WebRTC data channel |
 | 2026-11-14 | Bridge 0.4.1: Re-fetch clips button, `sd_only` clip source |
 

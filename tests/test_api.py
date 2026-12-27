@@ -3,12 +3,13 @@ import time
 from fastapi.testclient import TestClient
 
 from wbs import main
+from conftest import JPEG, pid
 from wbs.config import settings
 
 
 def seed_visit(trace="trace0001", species="Blue Jay"):
     main.db.upsert_visit({"trace_id": trace, "serial": "cam", "timestamp": time.time() - 100,
-                          "time": "2026-11-05T07:17:06-05:00", "bird": "Unidentified"})
+                          "time": "2026-11-05T07:00:00-05:00", "bird": "Unidentified"})
     p = settings.image_dir / "visits" / trace
     p.mkdir(parents=True, exist_ok=True)
     ids = []
@@ -78,14 +79,16 @@ def test_species_add_and_pages():
 
 
 def test_collector_handlers_attach_snapshot_and_recent():
+    # Same camera as the other tests: they share one database, and a second serial number makes a second feeder.
+    # Tests that need two feeders bring their own database (test_feeders.py).
     col = main.collector
     rec = {"trace_id": "trace0100", "timestamp": time.time() - 50, "time": "2026-11-05T08:00:00-05:00",
            "bird": "Unidentified", "camera_name": "Bird Cam"}
-    col.on_image("cam9", b"\xff\xd8jpeg\xff\xd9")
-    col.on_last("cam9", rec)
+    col.on_image("cam", JPEG)
+    col.on_last("cam", rec)
     v = main.db.one("SELECT * FROM visits WHERE trace_id='trace0100'")
     assert v["snapshot"] and (settings.image_dir / v["snapshot"]).read_bytes().startswith(b"\xff\xd8")
-    col.on_today("cam9", {"recent": [{"trace_id": "trace0101", "time": "2026-11-05T08:05:00-05:00",
+    col.on_today("cam", {"recent": [{"trace_id": "trace0101", "time": "2026-11-05T08:05:00-05:00",
                                       "bird": "Blue Jay", "clip_url": "/local/vicohome/trace0101.mp4"}]})
     v2 = main.db.one("SELECT * FROM visits WHERE trace_id='trace0101'")
     assert v2["clip_url"] == "/local/vicohome/trace0101.mp4" and v2["status"] == "new"
@@ -139,7 +142,7 @@ def test_gallery_day_and_species():
 
 def test_clip_names_follow_the_detection():
     from datetime import datetime
-    when = datetime(2026, 11, 5, 9, 17, 2)
+    when = datetime(2026, 11, 5, 9, 0, 0)
     main.db.upsert_visit({"trace_id": "clipn1", "serial": "cam", "timestamp": when.timestamp(), "time": when.isoformat()})
     p = settings.image_dir / "visits" / "clipn1"
     p.mkdir(parents=True, exist_ok=True)
@@ -147,21 +150,21 @@ def test_clip_names_follow_the_detection():
     fid = main.db.add_frame("clipn1", "clip", "visits/clipn1/f.jpg", None, 1.0, 0.5, 10, 10)
     main.db.set_visit("clipn1", clip="visits/clipn1/clip.mp4", status="prelabelled")
     c = client()
-    assert c.get("/api/visits/clipn1").json()["clip_name"] == "20261105_091702_unidentified.mp4"
+    assert c.get("/api/visits/clipn1").json()["clip_name"] == "20261105_090000_unidentified.mp4"
     main.db.set_visit("clipn1", rec_species="Cooper's Hawk", rec_source="model")
-    assert c.get("/api/visits/clipn1").json()["clip_name"] == "20261105_091702_coopers-hawk.mp4"
+    assert c.get("/api/visits/clipn1").json()["clip_name"] == "20261105_090000_coopers-hawk.mp4"
     main.db.set_label("clipn1", "Black-capped Chickadee", [fid], None, "confirmed")       # your label wins
     v = c.get("/api/visits/clipn1").json()
-    assert v["clip_name"] == "20261105_091702_black-capped-chickadee.mp4"
+    assert v["clip_name"] == "20261105_090000_black-capped-chickadee.mp4"
     r = c.get(v["clip_href"])
     assert r.status_code == 200 and r.headers["content-type"] == "video/mp4"
-    assert 'filename="20261105_091702_black-capped-chickadee.mp4"' in r.headers["content-disposition"]
+    assert 'filename="20261105_090000_black-capped-chickadee.mp4"' in r.headers["content-disposition"]
     assert r.headers["content-disposition"].startswith("inline")
     assert c.get("/clips/nope/x.mp4").status_code == 404
     # Corrected: the save returns the new name, and a link made before (with the old name) is sent on to it.
     out = c.post("/api/visits/clipn1/label", json={"species": "Hairy Woodpecker", "frame_ids": [fid]}).json()
-    assert out["clip_name"] == "20261105_091702_hairy-woodpecker.mp4" and out["clip_href"].endswith(out["clip_name"])
+    assert out["clip_name"] == "20261105_090000_hairy-woodpecker.mp4" and out["clip_href"].endswith(out["clip_name"])
     old = client().get(v["clip_href"], follow_redirects=False)
-    assert old.status_code == 302 and old.headers["location"] == "/clips/clipn1/20261105_091702_hairy-woodpecker.mp4"
+    assert old.status_code == 302 and old.headers["location"] == f"/clips/{pid('clipn1')}/20261105_090000_hairy-woodpecker.mp4"
     r = c.get(v["clip_href"])                                  # followed: the file, under its new name
-    assert r.status_code == 200 and 'filename="20261105_091702_hairy-woodpecker.mp4"' in r.headers["content-disposition"]
+    assert r.status_code == 200 and 'filename="20261105_090000_hairy-woodpecker.mp4"' in r.headers["content-disposition"]

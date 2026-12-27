@@ -3,6 +3,8 @@ const BASE = document.documentElement.dataset.base || "";   // set when a proxy 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// A visit with a person in it (its species or one of several) stays private: see PRIVATE in species.py.
+const isPrivate = (species, also) => [species, ...(also || [])].some((n) => String(n || "").toLowerCase() === "person");
 const api = async (url, opts = {}) => {
   const r = await fetch(BASE + url, { headers: { "Content-Type": "application/json" }, ...opts });
   const body = await r.json().catch(() => ({}));
@@ -21,14 +23,20 @@ function zoom(src) { $("img", lightbox).src = src; lightbox.hidden = false; }
 lightbox.addEventListener("click", () => (lightbox.hidden = true));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") lightbox.hidden = true; });
 
+// ---- feeders (only with more than one: the API sends none for a single feeder) ----
+const feederChip = (v) => v.feeder ? `<span class="chip alt" title="The feeder this visit came from">${esc(v.feeder.name)}</span>` : "";
+const feederOptions = (feeders, chosen) => `<option value="">All feeders</option>` + feeders.map((f) =>
+  `<option value="${f.id}" ${String(f.id) === String(chosen) ? "selected" : ""}>${esc(f.name)}${f.visits == null ? "" : ` (${f.visits})`}</option>`).join("");
+
 // ---- review page ----------------------------------------------------------------
 // Species that aren't birds: their frames are never picked by the bird detector's box.
-const NOT_BIRDS = ["Squirrel", "Chipmunk", "Other animal"];
+const NOT_BIRDS = ["Squirrel", "Chipmunk", "Other animal", "Person"];
 // The detector (OWL-ViT) boxed a bird in this frame: the solid yellow box on the review card.
 const birdBoxed = (f) => f.det_source === "owlvit" && f.det_label === "bird";
 
 const Review = {
-  queue: "review", offset: 0, visits: [], focus: 0, species: [],
+  queue: "review", visits: [], focus: 0, species: [], feeder: "",   // feeder: an id, "" = all
+  sure: "",   // To review only: "hide" or "only" the uncertain visits, "" = all
 
   async init() {
     this.species = await api("/api/species");
@@ -36,6 +44,21 @@ const Review = {
     $("#more").addEventListener("click", () => this.load(true));
     $("#confirm-all").addEventListener("click", () => this.confirmAll());
     document.addEventListener("keydown", (e) => this.key(e));
+    const sure = $("#r-sure");
+    sure.value = "";   // a reload can bring back the old choice
+    sure.addEventListener("change", () => { this.sure = sure.value; this.load(); });
+    // The next batch loads by itself shortly before the end of the page. The button stays for when that fails.
+    this.nearEnd = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) this.load(true); },
+      { rootMargin: "0px 0px 600px 0px" });
+    // Confirm all leaves out visits that loaded by themselves until they have been on screen.
+    this.onScreen = new IntersectionObserver((es) => {
+      for (const e of es.filter((x) => x.isIntersecting)) {
+        this.onScreen.unobserve(e.target);
+        const v = this.visits[$$(".visit").indexOf(e.target)];
+        if (v) v._below = false;
+      }
+      this.updateConfirmAll();
+    });
     const only = new URLSearchParams(location.search).get("visit");
     if (only) {   // opened from the Model page: show just this visit
       const v = await api(`/api/visits/${encodeURIComponent(only)}`);
@@ -45,6 +68,12 @@ const Review = {
       this.setFocus(0, false); this.updateConfirmAll(); this.counts();
       return;
     }
+    const feeders = (await api("/api/feeders")).feeders;   // empty with a single feeder
+    const pick = $("#r-feeder");
+    pick.hidden = !feeders.length;
+    pick.innerHTML = feederOptions(feeders, this.feeder);
+    pick.addEventListener("change", () => { this.feeder = pick.value; this.load(); this.counts(); });
+    sure.hidden = false;
     await this.load();
     this.counts();
     setInterval(() => this.counts(), 30000);
@@ -52,30 +81,63 @@ const Review = {
 
   async counts() {
     for (const q of ["review", "uncertain", "disagree", "check", "flagged", "waiting", "filed", "labelled", "failed", "excluded"]) {
-      const r = await api(`/api/visits?queue=${q}&limit=0`);
+      const r = await api(`/api/visits?queue=${q}&limit=0${this.only()}`);
       $(`[data-count="${q}"]`).textContent = r.total;
     }
   },
+
+  only() { return this.feeder ? `&feeder=${this.feeder}` : ""; },
 
   switchQueue(q) {
     this.queue = q;
     $(".hint").innerHTML = q === "check"
       ? "Confirmed visits the latest model doubts, most doubtful first. It checked each one <b>without having seen it</b> (cross-validation). <b>Keep</b> if your label is right, type a new species and <b>Update</b> if not, or <b>Exclude</b> a visit that shouldn't train at all."
       : q === "excluded" ? "Visits kept out of counts, eBird and training. <b>Restore</b> puts one back."
-      : q === "filed" ? "Visits every signal calls Empty: nothing moved (or LM Studio saw nothing), the detector boxed nothing and the trained model agrees. They count as Empty but don't train, and their clips are deleted like confirmed Empty ones. Each morning a few of the day before come back to <b>To review</b> as training negatives. <b>Back to review</b> if one isn't empty, or <b>Confirm all</b> to make the loaded ones training data."
+      : q === "filed" ? "Visits every signal calls Empty: nothing moved (or LM Studio saw nothing), the detector boxed nothing and the trained model agrees. They count as Empty but don't train, and their clips are deleted like confirmed Empty ones. Each morning a few of the day before come back to <b>To review</b> as training negatives. <b>Back to review</b> if one isn't empty, or <b>Confirm all</b> to make the ones so far training data."
       : q === "disagree" ? "Visits to review where the trained model and LM Studio name different things, newest first. Each card starts on LM Studio's answer, so check the frames before you confirm. These are also in <b>To review</b>; a squirrel and a bird in one clip often lands here. <b>Confirm all</b> skips them: confirm each with Enter (or change the card first)."
-      : "Correct any visits that are wrong, then <b>Confirm all</b> saves every loaded visit with its current species. Only confirmed visits become training data. Frames with a ✓ are used, and only frames where the detector boxed a bird (yellow box) start ticked; click a frame to include or exclude it, ↻ to swap a blurry frame for a sharper one from the clip, ◀ ▶ to move a frame 1 s back or forward (Shift+click: 0.2 s), <b>🎞 Pick a frame from the clip</b> to step through the clip and add the exact frame on screen, or 🏷 when a frame shows another species (a squirrel in a chickadee visit). Tick <b>Count only</b> when the bird is too hidden or blurry to learn from: it still counts, but trains nothing.";
+      : "Correct any visits that are wrong, then <b>Confirm all</b> saves the visits so far with their current species. More load as you scroll down, and those count once they have been on screen. Only confirmed visits become training data. Frames with a ✓ are used, and only frames where the detector boxed a bird (yellow box) start ticked; click a frame to include or exclude it, ↻ to swap a blurry frame for a sharper one from the clip, ◀ ▶ to move a frame 1 s back or forward (Shift+click: 0.2 s), <b>🎞 Pick a frame from the clip</b> to step through the clip and add the exact frame on screen, or 🏷 when a frame shows another species (a squirrel in a chickadee visit). Tick <b>Count only</b> when the bird is too hidden or blurry to learn from: it still counts, but trains nothing.";
     $$("#queues button").forEach((b) => b.classList.toggle("on", b.dataset.q === q));
     $("#queues button.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });   // phones: the chips scroll sideways
+    $("#r-sure").hidden = q !== "review";
     this.load();
   },
 
+  // The filter applies on To review; the other queues are narrow enough already. null: every visit.
+  uncertain() { return this.queue === "review" && this.sure ? this.sure === "only" : null; },
+
   async load(more = false) {
-    if (!more) { this.offset = 0; this.visits = []; this.focus = 0; $("#visits").innerHTML = ""; }
-    const r = await api(`/api/visits?queue=${this.queue}&limit=50&offset=${this.offset}`);
-    this.offset += r.visits.length;
-    for (const v of r.visits) { this.visits.push(v); $("#visits").append(this.card(v, this.visits.length - 1)); }
-    $("#more").hidden = this.offset >= r.total;
+    if (more && this._loading) return;   // one batch at a time
+    const run = this._loading = {};      // a newer load (another queue or feeder) replaces this one
+    const btn = $("#more"), msg = $("#more-msg");
+    this.nearEnd.unobserve(btn);
+    if (!more) { this.visits = []; this.focus = 0; $("#visits").innerHTML = ""; this.onScreen.disconnect(); }
+    btn.hidden = true; msg.className = "msg"; msg.textContent = "Loading…";
+    this.updateConfirmAll();             // nothing to confirm while another list loads
+    const uncertain = this.uncertain();
+    let r;
+    try {
+      r = more
+        ? await api("/api/visits/more", { method: "POST", body: JSON.stringify({ queue: this.queue, limit: 50,
+            feeder: this.feeder ? +this.feeder : null, uncertain, loaded: this.visits.map((v) => v.trace_id) }) })
+        : await api(`/api/visits?queue=${this.queue}&limit=50${this.only()}${uncertain === null ? "" : `&uncertain=${uncertain}`}`);
+    } catch (err) {
+      if (run !== this._loading) return;
+      this._loading = null;
+      msg.className = "msg err"; msg.textContent = `Couldn't load ${more ? "more " : ""}visits: ${err.message}`;
+      if (more) btn.hidden = false;      // no automatic retry: the button tries again
+      return;
+    }
+    if (run !== this._loading) return;
+    this._loading = null;
+    msg.textContent = "";
+    for (const v of r.visits) {
+      this.visits.push(v);
+      const el = this.card(v, this.visits.length - 1);
+      $("#visits").append(el);
+      if (more) { v._below = true; this.onScreen.observe(el); }
+    }
+    btn.hidden = r.visits.length >= r.total;
+    if (!btn.hidden) this.nearEnd.observe(btn);
     if (!this.visits.length) $("#visits").innerHTML = `<div class="empty-state">Nothing here yet.</div>`;
     this.setFocus(this.focus, false);
     this.updateConfirmAll();
@@ -114,6 +176,23 @@ const Review = {
     return "";
   },
 
+  // More than one species in an unlabelled visit (v.seen): tag the frames that show another species than the visit's,
+  // and put a species without a frame of its own in Also seen. The person checks them like the species itself.
+  autoSeen(v, species) {
+    v._fs = new Map(); v._also = new Set();
+    const known = [v.best?.species, ...(v.seen?.also || [])];
+    if (!v.seen || !known.includes(species)) return;
+    const others = new Map(Object.entries(v.seen.by_frame).map(([k, s]) => [+k, s])
+      .filter(([k, s]) => s !== species && v.frames.some((f) => f.id === k)));
+    // Only when a ticked frame is left for the visit's own species: a label needs one.
+    if ([...v._frames].some((id) => !others.has(id))) {
+      v._fs = others;
+      others.forEach((_, id) => v._frames.add(id));
+    }
+    const own = new Set(v._fs.values());
+    known.forEach((s) => { if (s !== species && !own.has(s)) v._also.add(s); });
+  },
+
   card(v, i) {
     // Vicohome's own snapshot is a 640x360 thumbnail: only show it when the visit has no clip frames.
     if (v.frames.some((f) => f.kind === "clip")) v.frames = v.frames.filter((f) => f.kind === "clip");
@@ -127,10 +206,12 @@ const Review = {
     v._frames = v._preset?.frames ?? new Set(v.label ? v.label.frame_ids : this.defaultFrames(v, initial));
     // Mixed visits: frame id -> the species that frame shows instead of the visit's species.
     v._fs = v._preset?.fs ?? new Map(Object.entries(v.label?.frame_species || {}).map(([k, s]) => [+k, s]));
+    v._byHand = !!v._preset;      // redrawn after a frame swap: keep the tags as they were
     v._edited = !!v._preset?.edited;
     // Other species seen in the visit without a frame of their own (two birds in one frame). Not training data.
     v._also = new Set(v._preset?.also ?? v.label?.also_seen ?? []);
     // Count only: the species and count go into counts and eBird, the frames never train the model.
+    if (!v._preset && !v.label) this.autoSeen(v, initial);
     v._train = v._preset?.train ?? (v.label ? v.label.train !== 0 && v.label.train !== false : true);
     const byFrame = Object.fromEntries(v.suggestions.filter((s) => s.frame_id).map((s) => [s.frame_id, s]));
     const frames = v.frames.map((f, n) => {
@@ -164,13 +245,14 @@ const Review = {
         title="The model and LM Studio combined, as Home Assistant gets it">Best guess: ${esc(v.best.species)} · ${esc(from[v.best.source] || v.best.source)}${v.best.confidence != null ? " " + Math.round(v.best.confidence * 100) + "%" : ""}</span>` : "";
     // The lead guess, then the rest. On a phone the rest folds behind a "+N" button (style.css) and the
     // predictions sit under the frames, so the picture comes first.
-    const lead = bestChip || consChip;
+    const seenChip = v.seen && !v.label ? `<button type="button" class="chip sugg noseen" title="The frames show more than one species. Check the frame tags and Also seen, then confirm. Not there? Press to take it off.">+ ${esc(v.seen.also.join(", "))} ×</button>` : "";
+    const lead = (bestChip || consChip) + seenChip;
     const rest = (bestChip ? consChip : "") + altChips;
     const nRest = (rest.match(/<span class="chip /g) || []).length;
     const preds = lead || rest ? `<div class="preds">${lead}<span class="more">${rest}</span>${lead && nRest
       ? `<button type="button" class="chip morebtn" aria-expanded="false" title="Show the other guesses">+${nRest}</button>` : ""}</div>` : "";
     el.innerHTML = `
-      <div class="vhead"><span class="time">${esc(fmtTime(v.time))}</span>
+      <div class="vhead"><span class="time">${esc(fmtTime(v.time))}</span>${feederChip(v)}
         ${v.disagree && !v.label ? `<span class="chip unknown" title="The trained model and LM Studio name different things: look before confirming">⚠ disagree</span>` : ""}
         ${v.flagged ? `<span class="chip unknown" title="Someone pressed Wrong bird? on the home page. Saving a label answers it.">⚑ flagged${v.flag_note ? `: “${esc(v.flag_note)}”` : ""}</span>` : ""}
         ${v.quiet ? '<span class="chip alt" title="The frame picker saw no movement in the clip, so LM Studio was skipped">nothing moved</span>' : ""}
@@ -178,6 +260,7 @@ const Review = {
         ${v.triage === "filed" && !v.label ? '<span class="chip alt" title="Every signal called this visit Empty, so it skipped To review">filed Empty</span>' : ""}
         ${v.error ? `<span class="meta err">${esc(v.error)}</span>` : ""}
         ${v.label ? `<span class="chip label">✓ ${esc(v.label.species)}${(v.label.also || []).length ? " + " + esc(v.label.also.join(", ")) : ""}</span>` : ""}
+        ${v.label && isPrivate(v.label.species, v.label.also) ? '<span class="chip alt" title="A person is in this visit: it is never shown without a login or sent to a portal">🔒 private</span>' : ""}
         <span class="chip alt countonly-chip" title="Counted, but its frames are not training data" ${v.label && !v._train ? "" : "hidden"}>count only</span>
         <span class="chip edited" ${v._edited ? "" : "hidden"}>✎ changed</span>
         ${v.clip_href ? `<a class="meta clip" href="${BASE}${esc(v.clip_href)}" target="_blank" title="Play the clip (Save as keeps this name)">▶ ${esc(v.clip_name)}</a>` : ""}</div>
@@ -206,7 +289,7 @@ const Review = {
         <button class="btn primary" data-a="confirm">${v.label ? "Update" : "Confirm"} ⏎</button>
         <button class="btn" data-a="Empty" title="Set to Empty (confirm later)">Empty (e)</button>
         <button class="btn" data-a="Squirrel">Squirrel (s)</button>
-        <button class="btn" data-a="Unknown bird">Unknown bird (u)</button>
+        <button class="btn" data-a="Person" title="Set to Person (confirm later): never shown without a login or sent to a portal, and its clip is deleted like an Empty one">Human (h)</button>
         ${v.label ? '<button class="btn" data-a="unlabel">Remove label</button>' : ""}
         ${v.triage === "filed" && !v.label ? '<button class="btn" data-a="unfile" title="Not empty, or worth a look: put it in To review">Back to review</button>' : ""}
         ${v.label && v.check ? '<button class="btn" data-a="keep" title="Your label is right (c)">Keep ✓ (c)</button>' : ""}
@@ -216,6 +299,12 @@ const Review = {
     $(".morebtn", el)?.addEventListener("click", (e) => {
       const b = e.currentTarget, open = b.closest(".preds").classList.toggle("open");
       b.setAttribute("aria-expanded", open);
+    });
+    $(".noseen", el)?.addEventListener("click", (e) => {     // one press: only the visit's own species
+      e.currentTarget.remove();
+      v.seen = null; v._fs = new Map(); v._also = new Set();
+      $$(".ftag", el).forEach((t) => { t.textContent = ""; t.hidden = true; });
+      this.renderAlso(v, el); this.markEdited(v, el);
     });
     $$(".frame .regrab", el).forEach((b) => b.addEventListener("click", (e) => {
       e.stopPropagation(); this.regrab(v, el, +b.closest(".frame").dataset.f);
@@ -244,10 +333,10 @@ const Review = {
     const alsoIn = $(".alsoin", el);
     Autocomplete.attach(alsoIn, { species: () => this.species,
       hints: () => [v.model?.species, v.bioclip?.species, ...v.suggestions.map((s) => s.species)],
-      pick: (name) => { alsoIn.value = ""; if (!v._also.has(name)) { v._also.add(name); this.renderAlso(v, el); this.markEdited(v, el); } } });
+      pick: (name) => { alsoIn.value = ""; if (!v._also.has(name)) { v._byHand = true; v._also.add(name); this.renderAlso(v, el); this.markEdited(v, el); } } });
     $(".also-chips", el).addEventListener("click", (e) => {
       const b = e.target.closest("button[data-s]");
-      if (b) { v._also.delete(b.dataset.s); this.renderAlso(v, el); this.markEdited(v, el); }
+      if (b) { v._byHand = true; v._also.delete(b.dataset.s); this.renderAlso(v, el); this.markEdited(v, el); }
     });
     this.renderAlso(v, el);
     el.classList.toggle("notrain", !v._train);
@@ -326,6 +415,7 @@ const Review = {
   },
 
   setTag(v, el, fid, name) {
+    v._byHand = true;      // a person's tags stay when the species changes
     const known = this.species.find((s) => s.name.toLowerCase() === name.toLowerCase());
     const main = ($(".actions input", el).value || "").trim().toLowerCase();
     const msg = $(".msg", el);
@@ -449,14 +539,17 @@ const Review = {
     this.updateConfirmAll();
   },
 
-  // Visits "Confirm all" would save: loaded, not yet labelled.
+  // Visits "Confirm all" would save: loaded, not yet labelled, and not still waiting further down the page.
   pending() {
-    return this.visits.map((v, i) => ({ v, el: $$(".visit")[i] })).filter(({ v, el }) => el && !v.label && !v.excluded);
+    const cards = $$(".visit");
+    return this.visits.map((v, i) => ({ v, el: cards[i] }))
+      .filter(({ v, el }) => el && !v.label && !v.excluded && !v._below);
   },
 
   // The model and LM Studio disagree and nobody has touched the card: Confirm all would save LM Studio's guess
   // unseen, so it leaves these for one-by-one review (Enter). Changing the card on purpose releases it.
-  held(v) { return !!v.disagree && !v._edited; },
+  // The same for a second species the station found: its frame tags become training data, so someone looks first.
+  held(v) { return (!!v.disagree || !!v.seen) && !v._edited; },
 
   // Labelled cards with changes (species, frames, frame tags) that only Update saves: Confirm all never does.
   unsaved() {
@@ -484,10 +577,14 @@ const Review = {
     const unsaved = this.unsaved().map(({ el }) => el);
     const mark = (els, text) => els.forEach((el) => { el.classList.add("skipped"); const m = $(".msg", el); m.className = "msg err"; m.textContent = text; });
     mark(skipped, "Skipped by Confirm all: pick a species from the list (and at least one frame, or tick Count only).");
-    mark(held, "Skipped by Confirm all: the model and LM Studio disagree. Check the frames, then confirm this one (Enter).");
+    mark(held, "Skipped by Confirm all: the model and LM Studio disagree, or there is a second species. Check the frames, then confirm this one (Enter).");
     mark(unsaved, "Not saved: Confirm all only saves new visits. Press Update to save your changes to this label.");
+    const later = items.splice(500).length;   // the most the server takes at once
+    const unseen = this.visits.filter((v) => v._below && !v.label && !v.excluded).length;
     const notes = [
-      held.length && `${held.length} skipped: the model and LM Studio disagree (check each, then Enter)`,
+      later && `${later} more than fit in one go: press Confirm all again for them`,
+      unseen && `${unseen} left out: they loaded further down and haven't been on screen yet`,
+      held.length && `${held.length} skipped: the model and LM Studio disagree, or there is a second species (check each, then Enter)`,
       skipped.length && `${skipped.length} skipped: no valid species`,
       unsaved.length && `${unsaved.length} already-labelled visit(s) have unsaved changes: press Update on each`,
     ].filter(Boolean);
@@ -517,7 +614,8 @@ const Review = {
                                   also_seen: res.also_seen, train: res.train };
           this.setClip(v, el, res); el.classList.add("done"); this.showTrain(v, el);
           v._edited = false; const badge = $(".chip.edited", el); if (badge) badge.hidden = true;
-          m.className = "msg"; m.textContent = `Saved: ${res.species} (${res.source}${res.train ? "" : ", count only"}).`; }
+          m.className = "msg"; m.textContent = `Saved: ${res.species} (${res.source}${res.train ? "" : ", count only"}).` +
+            (isPrivate(res.species, res.also) ? " Private: never shown without a login." : ""); }
         else { el.classList.add("skipped"); m.className = "msg err"; m.textContent = res.error; }
       });
       $("#batch-msg").textContent = `Saved ${r.saved}` + (r.failed ? `, ${r.failed} failed (marked in red)` : "") + ".";
@@ -532,7 +630,10 @@ const Review = {
     this.markEdited(v, el);
     if (!v.label) {
       v._frames = new Set(this.defaultFrames(v, name));
+      if (v.seen && !v._byHand) { this.autoSeen(v, name); this.renderAlso(v, el); }
       $$(".frame", el).forEach((fe) => {
+        const tag = $(".ftag", fe), sp = v._fs.get(+fe.dataset.f);
+        tag.textContent = sp || ""; tag.hidden = !sp;
         const on = v._frames.has(+fe.dataset.f);
         fe.classList.toggle("in", on); $(".tick", fe).textContent = on ? "✓" : "✕";
       });
@@ -553,7 +654,8 @@ const Review = {
       this.setClip(v, el, r); this.showTrain(v, el);
       v._edited = false; const badge = $(".chip.edited", el); if (badge) badge.hidden = true;
       el.classList.add("done"); el.classList.remove("skipped");
-      msg.className = "msg"; msg.textContent = `Saved: ${r.species}${r.also.length ? " + " + r.also.join(", ") : ""} (${r.source}${r.train ? "" : ", count only: not training data"}).`;
+      msg.className = "msg"; msg.textContent = `Saved: ${r.species}${r.also.length ? " + " + r.also.join(", ") : ""} (${r.source}${r.train ? "" : ", count only: not training data"}).` +
+        (isPrivate(r.species, r.also) ? " Private: never shown without a login." : "");
       this.counts(); this.updateConfirmAll();
       this.setFocus(this.focus + 1);
     } catch (err) { msg.className = "msg err"; msg.textContent = err.message; }
@@ -628,7 +730,7 @@ const Review = {
     else if (k === "/") { e.preventDefault(); $(".actions input", el).focus(); $(".actions input", el).select(); }
     else if (k === "e") { this.pickSpecies(v, el, "Empty"); this.setFocus(this.focus + 1); }
     else if (k === "s") { this.pickSpecies(v, el, "Squirrel"); this.setFocus(this.focus + 1); }
-    else if (k === "u") { this.pickSpecies(v, el, "Unknown bird"); this.setFocus(this.focus + 1); }
+    else if (k === "h") { this.pickSpecies(v, el, "Person"); this.setFocus(this.focus + 1); }
     else if (k === "A") { this.confirmAll(); }
     else if (k === "c" && v.label && v.check) { this.keep(v, el); }
     else if (k === "o") { this.setTrain(v, el, !v._train); }
@@ -730,16 +832,22 @@ function refetchInit() {
     tick();
   });
 }
+// UNSUB_FEEDERS: a name that matches nothing collects nothing, so say which one (by its place: it can be a serial number).
+const chosenFeeders = (c) => `${c.found} of ${c.listed} found` +
+  (c.not_found.length ? ` (not yet: number ${c.not_found.join(", ")} in the list)` : "");
 async function statusPage() {
   const s = await api("/api/stats");
   const v = s.visits;
   $("#status").innerHTML = [
     ["Visits", Object.values(v).reduce((a, b) => a + b, 0)],
+    ...(s.feeders || []).map((f) => [`Visits, ${esc(f.name)}`, f.visits]),
+    ...(s.chosen_feeders ? [["Chosen feeders", chosenFeeders(s.chosen_feeders), true]] : []),
     ["To review", v.prelabelled || 0], ["Waiting for frames/model", (v.new || 0) + (v.frames || 0)], ["Failed", v.failed || 0],
     ["MQTT", s.collector.mqtt, true], ["Clips fetched", s.collector.clips],
     ["LM Studio", s.prelabel.lmstudio, true], ["Seconds per frame", s.prelabel.seconds_per_frame ?? "–"],
     ["Empty visits filed", s.triage.on ? `${s.triage.filed} (${s.triage.per_day} a day back to review)` : "off", true],
     ["Empty clips deleted", s.retention.empty_clip_days ? `${s.retention.clips_removed} (after ${s.retention.empty_clip_days} days)` : "off", true],
+    ...(s.portal ? [["Portal", `${s.portal.state}, ${s.portal.sent} sent` + (s.portal.waiting ? `, ${s.portal.waiting} waiting` : ""), true]] : []),
     ["NAS free", s.disk ? `${s.disk.free_gb} GB` : "–"],
   ].map(([k, val, small]) => `<div class="card"><div class="k">${k}</div><div class="v ${small ? "small" : ""}">${esc(val)}</div></div>`).join("");
   $("#raw").textContent = JSON.stringify(s, null, 2);
@@ -751,10 +859,15 @@ async function galleryPage() {
   const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   const day = q.get("day") || today;
   const species = q.get("species") || "";
-  const go = (d, s) => { const p = new URLSearchParams(); if (d !== today) p.set("day", d); if (s) p.set("species", s);
+  const feeder = q.get("feeder") || "";
+  const go = (d, s, f = feeder) => { const p = new URLSearchParams(); if (d !== today) p.set("day", d); if (s) p.set("species", s);
+    if (f) p.set("feeder", f);
     location.search = p.toString(); };
   const shift = (n) => { const d = new Date(day + "T12:00:00"); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
-  const g = await api(`/api/gallery?day=${day}${species ? "&species=" + encodeURIComponent(species) : ""}`);
+  const g = await api(`/api/gallery?day=${day}${species ? "&species=" + encodeURIComponent(species) : ""}${/^\d+$/.test(feeder) ? "&feeder=" + feeder : ""}`);
+  $("#g-feeder").hidden = !g.feeders.length;
+  $("#g-feeder").innerHTML = feederOptions(g.feeders, feeder);
+  $("#g-feeder").onchange = (e) => go(day, species, e.target.value);
   $("#g-day").value = day;
   $("#g-day").max = today;
   $("#g-next").disabled = day >= today;
@@ -772,7 +885,7 @@ async function galleryPage() {
   const src = { model: "model", lmstudio: "LM Studio", confirmed: "confirmed", motion: "no motion", uncertain: "not sure" };
   $("#g-visits").innerHTML = g.visits.map((v) => `
     <section class="visit">
-      <div class="vhead"><span class="time">${esc(new Date(v.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span>
+      <div class="vhead"><span class="time">${esc(new Date(v.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span>${feederChip(v)}
         <span class="chip ${v.confirmed ? "label" : "sugg"}">${esc(v.species)}</span>
         <span class="meta">${v.confirmed ? "confirmed by you" : `${src[v.rec_source] || esc(v.rec_source)} · ${Math.round((v.rec_conf || 0) * 100)}%`}</span>
         ${v.clip_href ? `<a class="meta" href="${BASE}${esc(v.clip_href)}" target="_blank" title="Play the clip (Save as keeps this name)">▶ ${esc(v.clip_name)}</a>` : ""}
@@ -934,7 +1047,8 @@ if (page === "model") { modelPage(true); bakeoffPanel(true); setInterval(() => {
 // ---- settings page --------------------------------------------------------------
 async function settingsPage() {
   const form = $("#prefs"), save = $("#prefs-save"), msg = $("#prefs-msg");
-  let prefs = [];
+  let prefs = [], feeders = [];   // feeders: empty with a single one
+  const newNames = () => feeders.filter((f) => $(`#f-${f.id}`).value.trim() !== (f.own_name || ""));
   const show = (p) => (p.kind === "choice" ? (p.choices.find((c) => c[0] === p.default) || [, p.default])[1]
     : p.kind === "bool" ? (p.default ? "on" : "off") : `${p.default}${p.unit && p.unit !== ":00" ? " " + p.unit : p.unit}`);
   const field = (p) => {
@@ -953,7 +1067,7 @@ async function settingsPage() {
   };
   const changes = () => Object.fromEntries(prefs.filter((p) => read(p) !== p.value).map((p) => [p.key, read(p)]));
   const refresh = () => {
-    const n = Object.keys(changes()).length;
+    const n = Object.keys(changes()).length + newNames().length;
     save.disabled = n === 0;
     if (n) { msg.className = "msg"; msg.textContent = `${n} unsaved change${n === 1 ? "" : "s"}`; }
   };
@@ -969,9 +1083,23 @@ async function settingsPage() {
     $$("[data-reset]", form).forEach((b) => b.addEventListener("click", () => send({ [b.dataset.reset]: null })));
     form.onsubmit = (e) => e.preventDefault();
   };
-  async function send(body) {
+  const drawFeeders = () => {
+    $("#feeder-names").innerHTML = feeders.length ? `<fieldset class="pref-group"><legend>Feeders</legend>` +
+      feeders.map((f) => `<div class="pref"><label for="f-${f.id}">${esc(f.name)}</label>
+        <div class="pref-input"><input type="text" id="f-${f.id}" value="${esc(f.own_name || "")}" maxlength="60"
+          placeholder="${esc(f.bridge_name || f.name)}"></div></div>`).join("") +
+      `<p class="meta">Your own name for a feeder, on old visits too. Empty = the name from the camera bridge. Names show on
+        the home page, to anyone who can open it.</p></fieldset>` : "";
+    $$("#feeder-names input").forEach((el) => el.addEventListener("input", refresh));
+    $("#feeder-names").onsubmit = (e) => e.preventDefault();
+  };
+  async function send(body, names = []) {
     save.disabled = true;
     try {
+      for (const f of names) {
+        await api(`/api/feeders/${f.id}`, { method: "PUT", body: JSON.stringify({ name: $(`#f-${f.id}`).value }) });
+      }
+      if (names.length) { feeders = (await api("/api/feeders")).feeders; drawFeeders(); }
       prefs = (await api("/api/settings", { method: "PUT", body: JSON.stringify(body) })).prefs;
       draw();
       msg.className = "msg";
@@ -982,10 +1110,12 @@ async function settingsPage() {
       msg.textContent = err.message;
     }
   }
-  save.addEventListener("click", () => send(changes()));
-  window.addEventListener("beforeunload", (e) => { if (Object.keys(changes()).length) e.preventDefault(); });
+  save.addEventListener("click", () => send(changes(), newNames()));
+  window.addEventListener("beforeunload", (e) => { if (Object.keys(changes()).length + newNames().length) e.preventDefault(); });
   prefs = (await api("/api/settings")).prefs;
   draw();
+  feeders = (await api("/api/feeders")).feeders;
+  drawFeeders();
 }
 
 // ---- Patterns page ----------------------------------------------------------------
@@ -1020,9 +1150,17 @@ function heatTable(rows, counts, cols, label, title) {
 const hourName = (h) => new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: "numeric" });
 const visitsWord = (n) => `${n} visit${n === 1 ? "" : "s"}`;
 async function patterns(days) {
-  const r = await api(`/api/patterns?days=${days}`);
+  const feeder = $("#pat-feeder").value;
+  const r = await api(`/api/patterns?days=${days}${feeder ? `&feeder=${feeder}` : ""}`);
   const f = r.feeder;
+  // With several feeders, a line for each: a busy one doesn't hide an empty one.
   $("#feeder").innerHTML = !f.enabled ? '<p class="msg">Feeder check is off (Settings, Patterns).</p>'
+    : f.feeders ? f.feeders.filter((x) => x.enabled).map((x) => x.quiet
+      ? `<p class="feeder-alert"><b>⚠ ${esc(x.name)} is quiet:</b> no birds in the last ${x.hours} h, when these hours usually bring
+          about ${x.expected}. Maybe it needs filling.</p>`
+      : `<p class="msg">✓ ${esc(x.name)}: ${visitsWord(x.recent)} in the last ${x.hours} h (usually about ${x.expected}).</p>`).join("") +
+      (f.quiet && !f.quiet_feeders.length ? `<p class="feeder-alert"><b>⚠ All feeders quiet:</b> no birds in the last ${f.hours} h,
+          when these hours usually bring about ${f.expected} together.</p>` : "")
     : f.quiet ? `<p class="feeder-alert"><b>⚠ Feeder quiet:</b> no birds in the last ${f.hours} h, when these hours usually bring
         about ${f.expected}. Maybe it needs filling. Home Assistant's <b>Feeder quiet</b> sensor is on.</p>`
     : `<p class="msg">✓ Feeder busy as usual: ${visitsWord(f.recent)} in the last ${f.hours} h (usually about ${f.expected}).</p>`;
@@ -1083,6 +1221,12 @@ function patternsPage() {
   const days = () => +$(".pat-range .on").dataset.days;
   $$(".pat-range [data-days]").forEach((b) => b.addEventListener("click", () => {
     $$(".pat-range [data-days]").forEach((x) => x.classList.toggle("on", x === b)); patterns(days()); }));
+  const pick = $("#pat-feeder");
+  api("/api/feeders").then(({ feeders }) => {   // empty with a single feeder
+    pick.hidden = !feeders.length;
+    pick.innerHTML = feederOptions(feeders, pick.value);
+  });
+  pick.addEventListener("change", () => patterns(days()));
   patterns(days());
   $("#fw-csv").addEventListener("click", () => { location.href = `${BASE}/api/feederwatch?start=${$("#fw-start").value}&format=csv`; });
   feederWatch();

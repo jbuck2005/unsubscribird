@@ -1,0 +1,79 @@
+name: Portal
+
+on:
+  push:
+    branches: [main]
+    paths: [portal/**, app/wbs/static/**, .github/workflows/portal.yml]
+  pull_request:
+    paths: [portal/**, app/wbs/static/**, .github/workflows/portal.yml]
+  workflow_dispatch:
+  workflow_call:      # portal-images.yml runs this before publishing the images
+
+permissions:
+  contents: read
+
+concurrency:
+  group: portal-${{ github.workflow }}-${{ github.ref }}   # not the group of tests.yml, called by the same workflow
+  cancel-in-progress: true
+
+jobs:
+  firewall:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: portal
+    env:
+      COMPOSE_FILE: compose.yaml:compose.build.yaml
+      PORTAL_ADDRESS: birds.example.org
+      PORTAL_WAF: "On"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: docker compose up -d --build --wait
+      # Through the real firewall: pages open, private ones ask for a sign-in, the station's key works, attacks stop.
+      - name: The firewall lets the right things through
+        run: |
+          key=$(docker compose exec -T portal python -m birdportal key | sed -n 's/^UNSUB_PORTAL_KEY=//p')
+          expect() {
+            got=$(curl -s -o /dev/null -w '%{http_code}' --retry 5 --retry-all-errors -H "Host: ${host:-birds.example.org}" "${@:2}")
+            echo "$got (expected $1) ${*: -1}"; [ "$got" = "$1" ]
+          }
+          at=http://127.0.0.1:8096
+          expect 200 "$at/login"
+          expect 401 "$at/api/day"
+          expect 401 "$at/api/station/hello"
+          expect 200 -H "Authorization: Bearer $key" "$at/api/station/hello"
+          # The collection book and a picture in it
+          pic=$(printf 'a%.0s' {1..32}); printf '\xff\xd8\xff\xe0 a picture' > /tmp/pic.jpg
+          printf '{"digest":"%s","pages":[{"year":2026,"found":[{"species":"Steller'"'"'s Jay","first":"2026-01-31","visits":2,"picture":"%s"}],"to_find":["Blue Jay"]}],"extras":{"species":[{"name":"Steller'"'"'s Jay"}],"choices":[]}}' "$pic$pic" "$pic" > /tmp/book.json
+          expect 200 -X PUT -H "Authorization: Bearer $key" -H "Content-Type: application/json" --data-binary @/tmp/book.json "$at/api/station/book"
+          expect 200 -X PUT -H "Authorization: Bearer $key" -H "Content-Type: image/jpeg" --data-binary @/tmp/pic.jpg "$at/api/station/book/$pic"
+          expect 303 "$at/collection"
+          expect 401 "$at/api/book"
+          expect 401 "$at/media/book/$pic.jpg"
+          expect 403 "$at/login?x=1%27%20OR%201=1--%20UNION%20SELECT%20password"
+          expect 403 "$at/login?x=%3Cscript%3Ealert(1)%3C/script%3E"
+          host=other.example expect 421 "$at/login"
+          # A temporary login, swapped for one with a password that looks like an attack
+          invite=$(docker compose exec -T portal python -m birdportal invite "Robin")
+          user=$(sed -n 's/^Username: //p' <<< "$invite"); pass=$(sed -n 's/^Password: //p' <<< "$invite")
+          own="' OR 1=1; -- <script>SELECT seeds"
+          form=(-H "Origin: https://birds.example.org" --data-urlencode)
+          curl -s -o /dev/null -D /tmp/head -H "Host: birds.example.org" "${form[@]}" "name=$user" --data-urlencode "password=$pass" "$at/login"
+          grep -i '^location: /setup' /tmp/head
+          step=$(sed -n 's/^set-cookie: \(__Host-portal-step=[^;]*\).*/\1/Ip' /tmp/head)
+          expect 303 -H "Cookie: $step" "${form[@]}" "name=robin" --data-urlencode "password=$own" --data-urlencode "again=$own" "$at/setup"
+          expect 303 "${form[@]}" "name=robin" --data-urlencode "password=$own" "$at/login"
+          # The backup holds the logins, and goes back in
+          docker compose exec -T portal python -m birdportal backup > /tmp/backup
+          docker compose exec -T portal python -m birdportal remove Robin
+          docker compose exec -T portal python -m birdportal restore --yes < /tmp/backup
+          expect 303 "${form[@]}" "name=robin" --data-urlencode "password=$own" "$at/login"
+          expect 200 -H "Authorization: Bearer $key" "$at/api/station/hello"
+          # A signed-in viewer asks for a bird with an apostrophe in its name (404: there is no picture to choose here)
+          curl -s -o /dev/null -D /tmp/head -H "Host: birds.example.org" "${form[@]}" "name=robin" --data-urlencode "password=$own" "$at/login"
+          in=$(sed -n 's/^set-cookie: \(__Host-portal=[^;]*\).*/\1/Ip' /tmp/head)
+          expect 200 -H "Cookie: $in" "$at/api/pictures?species=Steller%27s+Jay"
+          expect 404 -H "Cookie: $in" -H "Origin: https://birds.example.org" -H "Content-Type: application/json" -d "{\"species\":\"Steller's Jay\",\"frame\":7}" "$at/api/pictures"
+      - if: failure()
+        run: docker compose logs --tail 100

@@ -1,0 +1,58 @@
+/* On top of the station's kids.css: the sign-in pages and what the portal adds. */
+.door { max-width: 400px; margin: 8vh auto; padding: 0 20px; text-align: center; }
+.door img { width: 96px; height: 96px; }
+.door h1 { font: 800 30px "Montserrat", "Inter", sans-serif; margin: 8px 0 20px; }
+.door form { display: grid; gap: 14px; text-align: left; }
+.door label { display: grid; gap: 6px; font-weight: 600; }
+.door input { font: inherit; font-size: 18px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--muted);
+  background: var(--panel); color: var(--text); }
+.door button { font: inherit; font-weight: 700; padding: 13px; border: 0; border-radius: 999px; background: var(--cta);
+  color: var(--on-cta); cursor: pointer; }
+.door h2 { font: 800 22px "Montserrat", "Inter", sans-serif; margin: 0 0 8px; }
+.door p a, .hint a { color: var(--accent); }
+.door .go { display: block; margin-top: 20px; padding: 13px; border-radius: 999px; font-weight: 700; text-decoration: none;
+  background: var(--cta); color: var(--on-cta); }
+.door .go.plain { background: none; color: var(--accent); }
+.qr svg { width: 100%; max-width: 260px; height: auto; border-radius: 12px; }
+.codes { font: 600 18px ui-monospace, monospace; list-style: none; padding: 0; overflow-wrap: anywhere; }
+ul.codes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.door button.go { width: 100%; font: inherit; font-weight: 700; border: 0; cursor: pointer; margin-top: 0; }
+.door button.go[hidden] { display: none; }
+.door textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 15px; padding: 12px; border-radius: 12px;
+  border: 1px solid var(--muted); background: var(--panel); color: var(--text); }
+.door details { margin-top: 20px; text-align: left; }
+.door summary { color: var(--accent); cursor: pointer; font-weight: 600; padding: 6px 0; }
+.people { list-style: none; padding: 0; margin: 28px 0 0; text-align: left; }
+.people li { padding: 12px 0; border-top: 1px solid var(--muted); overflow-wrap: anywhere; }
+.people li > span { display: block; color: var(--muted); font-size: 15px; }
+.people details { margin-top: 4px; }
+.people form { gap: 8px; }
+.people form button { background: var(--panel); color: var(--text); padding: 10px; }
+.hint { color: var(--muted); font-size: 15px; margin: 0; }
+.door > .hint { margin-top: 20px; }
+.error { color: var(--text); border-left: 4px solid var(--cta); padding: 6px 12px; margin: 0; }
+.error[hidden] { display: none; }
+#problem { margin: 12px 24px; }
+.day[hidden] { display: none; }
+.sort[hidden] { display: none; }
+.order { padding: 6px 24px; }
+.order button { font: inherit; border: 0; cursor: pointer; border-radius: 999px; padding: 6px 14px; background: var(--panel);
+  color: var(--text); box-shadow: var(--shadow); }
+.sort.order button.on { background: var(--accent); color: var(--on-accent); }
+#chips:empty { padding: 0; }
+.bc-top { position: relative; }
+.picker { z-index: 11; }
+.v-tools button[hidden] { display: none; }
+.quiet { font: inherit; font-size: 15px; border: 0; background: none; color: var(--muted); cursor: pointer; padding: 10px; white-space: nowrap; }
+a.quiet { text-decoration: none; }
+.me { display: flex; align-items: center; }
+.quiet:hover { color: var(--text); text-decoration: underline; }
+.tile { border: 0; padding: 0; font: inherit; color: inherit; text-align: left; display: block; width: 100%; }
+.tile .label > span { font-weight: 500; color: var(--muted); }
+.tile .none { display: grid; place-items: center; aspect-ratio: 16/9; font-size: 48px; background: var(--accent-soft); }
+:is(button, a, input):focus-visible { outline: 3px solid var(--hover); outline-offset: 2px; }
+#v-ask { flex-basis: 100%; text-align: center; }
+#v-note[hidden] { display: none; }
+@media (max-width: 640px) { .viewer figure { max-width: 100%; } .kids-bar { justify-content: center; }
+  .order { padding: 6px 16px; justify-content: center; }
+  .me { display: grid; grid-template-columns: auto auto; justify-items: end; column-gap: 12px; } .me .quiet { padding: 6px 0; } }

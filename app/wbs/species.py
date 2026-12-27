@@ -9,7 +9,11 @@ NON_BIRD = [
     ("Chipmunk", "Tamias striatus", ""),
     ("Other animal", "", "Raccoon, cat, insect, ..."),
     ("Unknown bird", "Aves", "A bird is visible but can't be identified (blurry, cut off)."),
+    ("Person", "", "Someone at the feeder. Never shown without a login or sent to a portal; the clip is deleted like an Empty one."),
 ]
+# A visit with this label, as its species or as one of several, stays private: main.PUBLIC_VISIT leaves it out, so
+# the kids' page, pictures, clips and the viewing portal never get it, and retention.py deletes its clip.
+PRIVATE = "Person"
 
 BIRDS = [
     ("Black-capped Chickadee", "Poecile atricapillus"),

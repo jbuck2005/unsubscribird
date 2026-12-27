@@ -16,7 +16,7 @@ import json
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from .db import DB
+from .db import ALSO, DB
 
 NOT_COUNTED = ("Empty", "Uncertain", "Unknown bird", "Other animal")
 
@@ -45,7 +45,7 @@ def count(db: DB, first_day: date, days: int = 2) -> dict[str, Any]:
     effort = []
     for d in day_list:
         start, end = day_bounds(d)
-        rows = db.q("""SELECT v.trace_id, v.ts, COALESCE(l.species, v.rec_species) shown, l.count, l.also
+        rows = db.q(f"""SELECT v.trace_id, v.ts, COALESCE(l.species, v.rec_species) shown, l.count, {ALSO} also
                        FROM visits v LEFT JOIN labels l USING(trace_id)
                        WHERE v.ts >= ? AND v.ts < ? AND v.excluded=0
                          AND (l.species IS NOT NULL OR v.rec_at IS NOT NULL) ORDER BY v.ts""", start, end)
@@ -75,10 +75,20 @@ def count(db: DB, first_day: date, days: int = 2) -> dict[str, Any]:
             "species": sorted(species.values(), key=lambda s: (-s["max"], s["species"]))}
 
 
+def plain_cell(value: Any) -> str:
+    """A CSV cell as text. A spreadsheet runs text that starts with = + - or @ as a formula, so a name like that
+    (a species someone typed) gets an apostrophe in front, which makes it text. Numbers are left alone."""
+    text = str(value)
+    if isinstance(value, str) and text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
 def to_csv(result: dict[str, Any]) -> str:
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["Species", "Most at once", *[f"Most at once {d}" for d in result["days"]], "Visits", "Count from"])
     for s in result["species"]:
-        w.writerow([s["species"], s["max"], *[s["days"].get(d, 0) for d in result["days"]], s["visits"], s["source"]])
+        w.writerow([plain_cell(x) for x in (s["species"], s["max"], *[s["days"].get(d, 0) for d in result["days"]],
+                                            s["visits"], s["source"])])
     return buf.getvalue()

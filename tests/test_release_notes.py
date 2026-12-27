@@ -81,3 +81,13 @@ def test_the_current_version_has_release_notes():
     import re
     version = re.search(r'__version__ = "([^"]+)"', (ROOT / "app/wbs/__init__.py").read_text()).group(1)
     assert rn.section((ROOT / "RELEASES.md").read_text(encoding="utf-8"), version)
+
+
+def test_the_portal_has_its_own_notes(tmp_path):
+    write(tmp_path)
+    (tmp_path / "portal").mkdir()
+    (tmp_path / "portal/RELEASES.md").write_text("## 1.0.0\n\nThe portal's.\n")
+    out = rn.notes(tmp_path, "1.0.0", "Someone", "portal")
+    assert out == ("The portal's.\n\n---\nImages: `ghcr.io/someone/unsubscribird-portal:1.0.0` and "
+                   "`ghcr.io/someone/unsubscribird-portal-web:1.0.0` (amd64 and arm64).\n")
+    assert rn.notes(tmp_path, "9.9.9", "o", "portal").startswith("See portal/CHANGELOG.md.\n")

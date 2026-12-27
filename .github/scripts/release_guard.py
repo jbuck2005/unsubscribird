@@ -1,6 +1,7 @@
-"""One release a day: fails when another v* tag was already released on the same calendar day.
+"""One release a day: fails when another tag of the same kind was already released on the same calendar day.
 
-Run by release.yml before any image is built, so a second tag on the same day publishes nothing.
+The station (v0.30.0) and the portal (portal-v0.1.0) are counted apart. Run by release.yml and portal-release.yml before
+any image is built, so a second tag on the same day publishes nothing.
 
 A release's day is the earliest of the dates we know for its tag:
   * the tagger date of an annotated tag, or the commit date of a lightweight one (git for-each-ref creatordate)
@@ -11,16 +12,23 @@ Usage: python release_guard.py --tag v0.30.0 [--tz UTC] [--releases releases.jso
 """
 import argparse
 import json
+import re
 import subprocess
 import sys
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 
+def kind(tag):
+    """What a tag releases: "v" for the station, "portal-v" for the portal, None for any other tag."""
+    m = re.match(r"(v|portal-v)\d", tag)
+    return m and m[1]
+
+
 def git_tag_dates():
-    """(tag, aware datetime) for every v* tag in the checkout."""
+    """(tag, aware datetime) for every tag in the checkout."""
     out = subprocess.run(
-        ["git", "for-each-ref", "refs/tags/v*", "--format=%(refname:short) %(creatordate:iso-strict)"],
+        ["git", "for-each-ref", "refs/tags", "--format=%(refname:short) %(creatordate:iso-strict)"],
         check=True, capture_output=True, text=True).stdout
     for line in out.splitlines():
         tag, _, when = line.partition(" ")
@@ -36,10 +44,10 @@ def release_dates(releases):
 
 
 def released_on(tag, today, entries, tz):
-    """Other tags whose release day (in tz) is today. entries: iterable of (tag, aware datetime)."""
+    """Other tags of the same kind whose release day (in tz) is today. entries: iterable of (tag, aware datetime)."""
     first = {}
     for t, when in entries:
-        if t == tag or not t.startswith("v"):
+        if t == tag or kind(t) != kind(tag):
             continue
         day = when.astimezone(tz).date()
         first[t] = min(first.get(t, day), day)

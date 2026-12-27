@@ -3,7 +3,8 @@
 A narrative history of un-subscribird releases. Each release is the code tagged `v<version>` on `main`, built
 into the images `ghcr.io/jbuck2005/unsubscribird:<version>` (and `:latest` for the newest). The short, bullet
 form of every change is in [`addon/CHANGELOG.md`](addon/CHANGELOG.md); this file is the readable story behind
-each version — what it is for and what changed in your day-to-day use.
+each version — what it is for and what changed in your day-to-day use. The bird portal has its own versions and its own
+[release log](portal/RELEASES.md).
 
 How versions move:
 
@@ -12,6 +13,61 @@ How versions move:
 - A release promotes `edge` into `main` with the version bumped. Pushing the tag `v<version>` on `main`
   publishes the `:<version>` and `:latest` images and drafts a GitHub Release for it, which is published by hand.
   At most one release a day. The steps are in the README's "Releasing".
+
+---
+
+## 0.32.0 — 2026-12-27
+
+More than one feeder, and more than one household. The station now tells its feeders apart, two stations can run side
+by side, and a station can send its birds to a small private site for somebody else. It also gives you more say over
+what shows without a login, and a private label for people.
+
+**When you update**
+
+- **Log in once more.** Old login cookies stop working.
+- **Behind an HTTPS proxy,** the proxy has to send `X-Forwarded-Proto`, as the README's example does, or
+  `UNSUB_PUBLIC_URL` has to be set. Otherwise the station refuses your changes.
+- **Relabel people as Person.** If you filed people as "Other animal", those visits can show without a login.
+- **Scripts that read `/api/public/*`** find a visit's random `id` there now, and no `trace_id`.
+
+**New in this release**
+
+- **Every visit names its feeder**, on the home page, Review and Gallery, with a filter for one feeder or all. Totals
+  stay combined, with a count per feeder. Names come from the camera bridge, or type your own on Settings. They show
+  on the home page without a login; serial numbers never do. A replaced camera counts as a second feeder. With one
+  feeder nothing changes.
+- **Each feeder is its own device in Home Assistant**, with its last bird, visits today, photo and a Quiet sensor. A
+  busy feeder no longer hides an empty one.
+- **Two stations side by side.** Choose which feeders a station collects, and give the other one its own site,
+  password and species list. The README's "Two stations" has the steps.
+- **The bird portal.** A station can send its named visits to a small private site on a rented server, for viewers who
+  each have a login. The station only makes outgoing connections. It's off unless you set it up, and it has its own
+  releases: see the [portal's guide](https://github.com/jbuck2005/unsubscribird/blob/main/portal/README.md).
+- **Person: a label that stays private.** Press **Human (h)** on Review when somebody is at the feeder. The visit
+  never shows without a login, never goes to a portal, and loses its clip like an Empty one.
+- **Choose what shows without a login:** recognised visits (as before), only visits you have confirmed, or nothing.
+- **Quicker reviewing.** More visits load as you scroll, and a filter hides the uncertain ones or shows only those.
+
+**Safer**
+
+- Changes are only accepted from the station's own pages. Logging out, or a new password, now ends sessions on the
+  station itself.
+- Public pages know a visit by a random id instead of the camera service's own.
+- Requests, pictures and CSV files are checked more strictly, and private pages aren't kept by browsers or proxies.
+- transformers 5.25.0. Finding birds held steady on real visits. Its security fix is for a part this project never
+  runs ([SECURITY.md](https://github.com/jbuck2005/unsubscribird/blob/main/SECURITY.md)).
+
+**New, but not yet proven**
+
+- **A second species in a visit, found by itself.** Every bird in every frame now gets its own name. A second species
+  seen in two frames counts without asking, and one seen clearly in a single frame is only suggested. Too few real
+  visits with two species have come in to say how often it is right, so check them on Review: **+ species ×** takes a
+  wrong one off. It can't be turned off. Visits from before the update keep their result.
+- **The new options in the Home Assistant add-on**, for feeders and the portal, are covered by tests only. The
+  features themselves have run with Docker.
+- **The Quiet sensor per feeder** hasn't met a real quiet spell yet.
+- **Relabelling a visit as Person after it went to a portal** should take it off there at the next pass. That has only
+  been tested with made-up visits.
 
 ---
 
@@ -55,7 +111,7 @@ clip, a gap I had missed, and sent the fix with thorough tests. Thank you for ma
 
 **Not yet proven**
 
-- **HTTPS clips** have run on my own station for only 2 real visits so far. The one-day check is due tomorrow.
+- **HTTPS clips** have only had a short trial on a test system so far.
 - **Pasting the CA certificate in the add-on options** is covered by tests only. It hasn't been tried in a real
   Home Assistant add-on yet. If it doesn't work for you, please open an issue.
 

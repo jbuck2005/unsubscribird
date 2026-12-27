@@ -1,0 +1,5 @@
+{%- macro wordmark(name) -%}
+{%- if name|lower in ("unsubscribird", "un-subscribird") -%}
+<span class="wordmark" aria-label="{{ name }}"><span class="un">{{ name[:-11] }}</span><span class="sub">{{ name[-11:-4] }}</span><span class="bird">{{ name[-4:] }}</span></span>
+{%- else -%}{{ name }}{%- endif -%}
+{%- endmacro -%}

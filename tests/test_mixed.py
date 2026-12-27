@@ -5,14 +5,15 @@ import time
 import numpy as np
 from fastapi.testclient import TestClient
 
-from test_train import CENTRES, DIM, RNG, FakeEmbedder, add_visit, unit
+from conftest import trace_of
+from test_train import CENTRES, DIM, RNG, FakeEmbedder, add_visit, centre, unit
 from wbs import main
 from wbs.embed import EMBEDDER, to_blob
 from wbs.recognition import Recognizer
 from wbs.train import Trainer, build_dataset, visit_labels, visits_per_class
 from wbs.config import settings
 
-CENTRES.setdefault("Squirrel", RNG.normal(size=DIM))
+CENTRES.setdefault("Squirrel", centre("Squirrel"))
 
 
 def teardown_module():
@@ -135,11 +136,11 @@ def test_ha_today_gallery_and_kids_page_count_the_second_species():
     assert rec.best_frame("mxha", "Blue Jay")["id"] in mine
     c = TestClient(main.app)
     day = c.get("/api/public/day").json()
-    tile = next(v for v in day["visits"] if v["trace_id"] == "mxha")
+    tile = next(v for v in day["visits"] if trace_of(v) == "mxha")
     assert tile["species"] == "Blue Jay" and tile["also"] == ["Squirrel"] and day["counts"]["Squirrel"] >= 1
     assert tile["posters"]["Squirrel"] != tile["posters"]["Blue Jay"]
     sq = c.get("/api/public/day?species=Squirrel").json()["visits"]
-    got = {v["trace_id"]: v for v in sq}
+    got = {trace_of(v): v for v in sq}
     assert "mxha" in got and "mxha2" not in got and got["mxha"]["species"] == "Squirrel" and got["mxha"]["also"] == ["Blue Jay"]
     assert got["mxha"]["poster"] == tile["posters"]["Squirrel"]
     g = c.get("/api/gallery?species=Squirrel").json()

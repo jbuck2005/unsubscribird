@@ -38,6 +38,8 @@ class Settings:
     mqtt_port: int = field(default_factory=lambda: int(_env("UNSUB_MQTT_PORT", "1883")))
     mqtt_user: str = field(default_factory=lambda: _env("UNSUB_MQTT_USER"))
     mqtt_password: str = field(default_factory=lambda: _env("UNSUB_MQTT_PASSWORD"))
+    # Only these feeders (comma list of names or serial numbers; see feeders.accept). Empty = every feeder.
+    feeders: str = field(default_factory=lambda: _env("UNSUB_FEEDERS"))
     bridge_topic: str = field(default_factory=lambda: _env("UNSUB_BRIDGE_TOPIC", "vicohome_mqtt"))
     ha_url: str = field(default_factory=lambda: (
         _env("UNSUB_HA_URL") or f"http://{_env('UNSUB_HA_HOST', 'localhost')}:8123").rstrip("/"))
@@ -71,11 +73,14 @@ class Settings:
     # More host names the web app answers to (comma list), besides UNSUB_HOST, public_url's and localhost.
     # Others get a 400.
     extra_hosts: str = field(default_factory=lambda: _env("UNSUB_ALLOWED_HOSTS"))
+    # What shows without a login: recognised = visits with a named species, as soon as the station names one;
+    # confirmed = only visits a person has labelled; login = nothing, the kids' page asks for the password too.
+    public_footage: str = field(default_factory=lambda: _env("UNSUB_PUBLIC_FOOTAGE", "recognised"))
     # Running as a Home Assistant add-on (set by start.py): the HA sidebar (Ingress) opens every page, with HA's
     # own login, for requests from the Supervisor only.
     ingress: bool = field(default_factory=lambda: _env("UNSUB_INGRESS", "false").lower() in ("1", "true", "yes"))
     # Clips whose best activity score is below this had nothing move in them: no LM Studio, suggested Empty.
-    # Measured 2026-11-05 on 55 clips: birds >= 0.061, 18 of 24 empty visits < 0.03.
+    # Measured on test clips: birds >= 0.061, most empty visits < 0.03.
     quiet_activity: float = field(default_factory=lambda: float(_env("UNSUB_QUIET_ACTIVITY", "0.025")))
     # Home Assistant's REST API, only to read the temperature sensor below. Docker: a long-lived token
     # (HA profile page, Security); the add-on uses its own Supervisor token.
@@ -96,6 +101,10 @@ class Settings:
     ebird_state: str = field(default_factory=lambda: _env("UNSUB_EBIRD_STATE", "ON"))
     ebird_country: str = field(default_factory=lambda: _env("UNSUB_EBIRD_COUNTRY", "CA"))
     ebird_protocol: str = field(default_factory=lambda: _env("UNSUB_EBIRD_PROTOCOL", "stationary"))
+    # The viewing portal on a rented server (portal.py). Off while the address is empty.
+    portal_url: str = field(default_factory=lambda: _env("UNSUB_PORTAL_URL").rstrip("/"))
+    portal_key: str = field(default_factory=lambda: _env("UNSUB_PORTAL_KEY"))
+    portal_sound: bool = field(default_factory=lambda: _env("UNSUB_PORTAL_SOUND", "false").lower() in ("1", "true", "yes"))
     # The camera wakes up dark (or washed out) for ~1.5 s: clips shown to people skip this many seconds.
     # The original clip.mp4 is kept untouched for the frame picker and training. 0 turns trimming off.
     kids_sort: str = field(default_factory=lambda: _env("UNSUB_KIDS_SORT", "new"))
@@ -103,7 +112,7 @@ class Settings:
     # Where the feeder is: light theme from sunrise to sunset there (default Ottawa).
     sun_lat: float = field(default_factory=lambda: float(_env("UNSUB_LAT", "45.42")))
     sun_lon: float = field(default_factory=lambda: float(_env("UNSUB_LON", "-75.70")))
-    # The camera wakes up dark (or washed out) for ~1.5 s (measured 2026-11-05: settled by 1.5 s). Each clip is
+    # The camera wakes up dark (or washed out) for ~1.5 s (settled by 1.5 s in testing). Each clip is
     # cut once, in place, right after download and before frames are picked (visits.clip_cut records it), at the
     # first keyframe at or after this many seconds (no re-encode; the camera's keyframes are 2 s apart).
     # 0 turns cutting off for new clips.

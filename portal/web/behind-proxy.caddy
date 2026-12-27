@@ -1,0 +1,15 @@
+# Another web server on this computer has the web ports and does HTTPS. It hands requests over on port 8080, which
+# only it can reach (compose.yaml), so the visitor's address it reports in X-Forwarded-For can be believed.
+{
+	admin off
+	auto_https off
+	order coraza_waf first
+	servers {
+		trusted_proxies static private_ranges
+		trusted_proxies_strict
+	}
+}
+import site.caddy
+:8080 {
+	import site
+}

@@ -48,7 +48,8 @@ def test_chosen_frame_becomes_the_collection_picture_and_can_go_back():
     card = c.get("/api/public/species-card?species=Purple%20Finch").json()
     assert card["portrait"] == pf["portrait"]
     home = c.get("/api/public/day?day=2024-11-24").json()["visits"][0]
-    assert home["poster"].endswith("/f1.jpg")                     # the home page tile follows too
+    shown = main.db.one("SELECT path FROM frames WHERE id=?", int(home["poster"].rsplit("/", 1)[1]))
+    assert shown["path"].endswith("/f1.jpg")                      # the home page tile follows too
     assert c.get("/api/species-portrait?species=Purple%20Finch").json()["chosen"] == finch
 
     c.post("/api/species-portrait", json={"species": "Purple Finch", "frame_id": None})

@@ -4,7 +4,8 @@ from datetime import datetime, timedelta
 
 from fastapi.testclient import TestClient
 
-from wbs import main
+from wbs import auth, main
+from conftest import trace_of
 from wbs.config import settings
 
 
@@ -48,6 +49,27 @@ def test_login_cookie_and_logout():
     assert c.get("/api/stats").status_code == 401
 
 
+def test_two_stations_on_one_computer_keep_their_own_logins(monkeypatch, tmp_path):
+    assert auth.COOKIE == auth.cookie_name("unsubscribird") == "wbs_session"      # one station: as before
+    second = auth.cookie_name("second station")
+    assert second == "wbs_session_second_station"
+    secure()
+    other = auth.Auth(tmp_path).make_cookie()                 # the first station's login, same password
+    for part in (main, auth):
+        monkeypatch.setattr(part, "COOKIE", second)
+    c = TestClient(main.app, follow_redirects=False)
+    c.cookies.set("wbs_session", other)
+    assert c.get("/api/stats").status_code == 401             # it doesn't open the second...
+    ok = c.post("/login", data={"password": "hunter2-bird", "next": "/admin"})
+    assert ok.headers["set-cookie"].startswith(f"{second}=") and c.get("/api/stats").status_code == 200
+    out = c.get("/logout").headers.get_list("set-cookie")     # ...and logging out of the second leaves it alone
+    assert out and all(h.startswith(f"{second}=") for h in out)
+    c = TestClient(main.app, follow_redirects=False)
+    c.cookies.set("wbs_session", main.auth.make_cookie())     # this station's login from before the name changed
+    assert c.get("/api/stats").status_code == 200
+    assert {h.split("=")[0] for h in c.get("/logout").headers.get_list("set-cookie")} == {second, "wbs_session"}
+
+
 def test_cookie_signature_and_expiry():
     a = main.auth
     good = a.make_cookie()
@@ -87,10 +109,11 @@ def test_public_day_lists_bird_clips_newest_first():
     main.db.set_label("kid2", "Unknown bird", [], None, "confirmed")     # a human looked: a mystery bird is fine
     mk("kid3", noon + timedelta(seconds=2), "Empty")
     d = TestClient(main.app).get(f"/api/public/day?day={noon.date().isoformat()}").json()
-    mine = [v for v in d["visits"] if v["trace_id"].startswith("kid")]
-    assert [v["trace_id"] for v in mine] == ["kid2", "kid1"]             # newest first, no Empty
+    mine = [v for v in d["visits"] if trace_of(v).startswith("kid")]
+    assert [trace_of(v) for v in mine] == ["kid2", "kid1"]             # newest first, no Empty
     assert mine[0]["species"] == "Mystery bird" and mine[1]["clip"].endswith("_blue-jay.mp4")
-    assert mine[1]["poster"] == "/img/visits/kid1/f_thumb.jpg" and mine[1]["dot"]
+    assert "trace_id" not in mine[1] and "kid1" not in str(mine[1])      # nothing of the camera's in a public answer
+    assert mine[1]["poster"].startswith("/api/public/picture/") and mine[1]["dot"]
     # Somewhere to read about each species; none for a mystery bird.
     assert d["about"]["Blue Jay"] == {"Wikipedia": "https://en.wikipedia.org/wiki/Cyanocitta_cristata",
                                       "All About Birds": "https://www.allaboutbirds.org/guide/Blue_Jay"}
@@ -111,9 +134,9 @@ def test_public_day_shows_visits_without_a_clip():
     main.db.set_label(trace, "Black-capped Chickadee", [], None, "confirmed")
     c = TestClient(main.app)
     d = c.get(f"/api/public/day?day={when.date().isoformat()}").json()
-    mine = [v for v in d["visits"] if v["trace_id"] == trace]
+    mine = [v for v in d["visits"] if trace_of(v) == trace]
     assert len(mine) == 1 and mine[0]["species"] == "Black-capped Chickadee"
-    assert mine[0]["clip"] is None and mine[0]["poster"] == f"/img/visits/{trace}/snap.jpg"
+    assert mine[0]["clip"] is None and c.get(mine[0]["poster"]).content == b"snapshot"
     assert d["counts"]["Black-capped Chickadee"] >= 1
     assert c.get(mine[0]["poster"]).status_code == 200          # its picture is public
     assert c.get(f"/clips/{trace}/x.mp4").status_code == 404     # there is no clip to play

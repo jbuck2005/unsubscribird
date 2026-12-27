@@ -15,30 +15,33 @@ from pathlib import Path
 from typing import Any
 
 import re
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, Form, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__, version_label
+from . import birds, feeders
 from . import feederwatch
 from . import patterns
 from . import frames as framelib
 from .collector import Collector
-from .config import OLD_NAMES_USED, settings
-from .db import DB
-from .auth import COOKIE, MAX_AGE, Auth, RateLimit
+from .config import OLD_NAMES_USED, env, settings
+from .db import ALSO, DB
+from .auth import COOKIE, MAX_AGE, OLD_COOKIE, Auth, RateLimit
 from .bakeoff import Bakeoff
 from .detect import Detector
 from .embed import EmbedWorker, Embedder
 from .health import DeepHealth
 from .prefs import Prefs
+from .portal import Portal
 from .prelabel import Prelabeler, consensus
 from .recognition import Recognizer
+from .species import PRIVATE
 from .retention import Retention
 from .triage import Triage
 from .train import Trainer
@@ -59,6 +62,20 @@ trainer = Trainer(db, embed_worker, settings.data_dir / "models")
 recognizer = Recognizer(settings, db, collector.publish, canonical=lambda n: canonical(n, species_index()))
 retention = Retention(settings, db)
 triage = Triage(settings, db)
+
+
+class ForPortal:
+    """What the portal shows besides the visits, as this site's own pages have it (portal.py)."""
+    portrait = staticmethod(lambda trace, species: recognizer.portrait(trace, species))
+    pages = staticmethod(lambda since, without: collection_pages(since, without))
+    cards = staticmethod(lambda since, without: portal_cards(since, without))
+    choices = staticmethod(lambda sent: portal_choices(sent))
+    choose = staticmethod(lambda species, frame_id: set_portrait(species, frame_id))
+    species = staticmethod(lambda: api_public_species())
+    weather = staticmethod(lambda: patterns.current(db))
+
+
+portal = Portal(settings, db, recognizer.best_frame, lambda: public_where(), ForPortal)
 weather = patterns.WeatherSampler(settings, db, settings.ha_api_url, settings.ha_token)
 bakeoff = Bakeoff(db, prelabeler.lm, prelabeler, settings.image_dir, lambda n: canonical(n, species_index()))
 if settings.ha_publish:
@@ -82,6 +99,7 @@ async def lifespan(app: FastAPI):
     if settings.embed_enabled:
         trainer.start_scheduler(settings)
     weather.start()
+    portal.start()
     if OLD_NAMES_USED:
         LOG.warning("Rename these settings in your .env (WBS_ is now UNSUB_; the old names still work for now): %s",
                     ", ".join(sorted(OLD_NAMES_USED)))
@@ -94,6 +112,7 @@ async def lifespan(app: FastAPI):
     retention.stop.set()
     triage.stop.set()
     weather.stop.set()
+    portal.stop.set()
 
 
 app = FastAPI(title="un-subscribird", version=__version__, lifespan=lifespan)
@@ -120,7 +139,7 @@ def base_path(request: Request) -> str:
 
 
 def logged_in(request: Request) -> bool:
-    return not auth.enabled or from_ingress(request.scope) or auth.valid(request.cookies.get(COOKIE))
+    return not auth.enabled or from_ingress(request.scope) or auth.logged_in(request.cookies)
 
 
 class HostCheck(TrustedHostMiddleware):
@@ -133,19 +152,145 @@ class HostCheck(TrustedHostMiddleware):
         await super().__call__(scope, receive, send)
 
 
+SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+
+
+def _netloc(value: str) -> str:
+    """host[:port] of an address or a Host header, lower case, without the scheme's own port."""
+    parts = urlsplit(value if "//" in value else f"//{value}")
+    try:
+        port = parts.port
+    except ValueError:
+        return ""
+    host = (parts.hostname or "").lower()
+    if not host:
+        return ""
+    if port in (None, {"http": 80, "https": 443}.get(parts.scheme)):
+        return host
+    return f"{host}:{port}"
+
+
+def own_origin(request: Request) -> bool:
+    """Did this request come from one of our own pages? Browsers put the page's address in Origin on every POST,
+    PUT and DELETE. It must be the address the request was sent to (Host, or what a reverse proxy says the
+    browser used) or UNSUB_PUBLIC_URL, port included: another web app on the same computer is another site.
+    No Origin = not a browser page (curl, Home Assistant, a script), which carries no one's login cookie by
+    accident. The scheme counts too, so an HTTPS proxy has to send X-Forwarded-Proto (or set UNSUB_PUBLIC_URL)."""
+    origin = request.headers.get("origin")
+    if origin is None:
+        return True
+    # http or https as the browser used it: what a reverse proxy says, else how the request reached us. A page at
+    # http://host is another site than https://host (anyone on the network can serve the first).
+    scheme = (request.headers.get("x-forwarded-proto") or request.scope.get("scheme") or "http").split(",")[0].strip().lower()
+    sent_to = {(scheme, _netloc(f"{scheme}://{h}")) for h in (request.headers.get("host"),
+                                                               request.headers.get("x-forwarded-host")) if h}
+    sent_to.add((urlsplit(settings.public_url).scheme.lower(), _netloc(settings.public_url)))
+    mine = (urlsplit(origin).scheme.lower(), _netloc(origin))
+    return bool(mine[1]) and mine in sent_to
+
+
+def security_headers() -> dict[str, str]:
+    """Sent with every answer. Pages load only this site's own scripts, styles, pictures and clips, and may be
+    framed only by this site and by Home Assistant (a dashboard card)."""
+    ha = urlsplit(settings.ha_url)
+    frames = "'self'" + (f" {ha.scheme}://{ha.netloc}" if ha.scheme in ("http", "https") and ha.netloc else "")
+    return {
+        "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                                   "img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; "
+                                   f"base-uri 'self'; form-action 'self'; frame-ancestors {frames}",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "same-origin",
+    }
+
+
+def private_cache(request: Request) -> dict[str, str]:
+    """For a picture or clip: with a login it may be one only the login shows, so a proxy must not keep it for
+    others. The browser itself may (a clip is fetched in pieces while it plays)."""
+    return {"Cache-Control": "private"} if auth.enabled and logged_in(request) else {}
+
+
+MAX_BODY = 1024 * 1024      # bytes in one request; the largest real one (500 labels at once) is far smaller
+
+
+class BodyLimit:
+    """Refuses a request whose body is over MAX_BODY, before it is read into memory: by its Content-Length, or,
+    for one sent in pieces without a length, as soon as the pieces add up to more."""
+
+    def __init__(self, app, limit: int = MAX_BODY) -> None:
+        self.app, self.limit = app, limit
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        refuse = JSONResponse({"detail": f"the request is over {self.limit} bytes"}, status_code=413,
+                              headers={"Connection": "close"})
+        length = dict(scope["headers"]).get(b"content-length", b"")
+        if length.isdigit() and int(length) > self.limit:
+            return await refuse(scope, receive, send)
+        seen, over, started = 0, False, False
+
+        async def counted():
+            nonlocal seen, over
+            message = await receive()
+            if message["type"] == "http.request":
+                seen += len(message.get("body", b""))
+                if seen > self.limit:
+                    over = True
+                    raise BodyTooLarge
+            return message
+
+        async def sending(message):
+            nonlocal started
+            if over and not started:     # whatever the app makes of the broken-off body, the answer is ours
+                return
+            started = True
+            await send(message)
+
+        try:
+            await self.app(scope, counted, sending)
+        except BaseException:
+            if not over or started:
+                raise
+        if over and not started:
+            await refuse(scope, receive, send)
+
+
+class BodyTooLarge(Exception):
+    pass
+
+
 @app.middleware("http")
 async def require_login(request: Request, call_next):
-    """Settings (/admin) and the private API need a login; the kids' page, clips and pictures don't.
+    """Settings (/admin) and the private API need a login; the kids' page, clips and pictures don't (unless
+    "Shown without a login" is set to nothing). Changes must come from our own pages (own_origin).
     The path comes from the scope, what routing uses: request.url is rebuilt from the client's Host header."""
+    response = await _guarded(request, call_next)
+    for name, value in security_headers().items():
+        response.headers.setdefault(name, value)
+    return response
+
+
+async def _guarded(request: Request, call_next):
     path = request.scope["path"]
-    if auth.is_public(path) or logged_in(request):
-        return await call_next(request)
-    if path.startswith("/api/"):
-        return JSONResponse({"detail": "login required"}, status_code=401)
-    target = path + (f"?{request.url.query}" if request.url.query else "")
-    return RedirectResponse(f"{base_path(request)}/login?next={quote(target)}", status_code=303)
+    if request.method not in SAFE_METHODS and not from_ingress(request.scope) and not own_origin(request):
+        return JSONResponse({"detail": "this request came from another site (behind an HTTPS proxy, the proxy "
+                                       "must send X-Forwarded-Proto, or set UNSUB_PUBLIC_URL)"}, status_code=403)
+    public = auth.is_public(path, settings.public_footage == "login")
+    if public or logged_in(request):
+        response = await call_next(request)
+        if request.method not in SAFE_METHODS:
+            public_cache.clear()        # a label, a flag or a setting may change what the public pages say
+    elif path.startswith("/api/"):
+        response = JSONResponse({"detail": "login required"}, status_code=401)
+    else:
+        target = path + (f"?{request.url.query}" if request.url.query else "")
+        response = RedirectResponse(f"{base_path(request)}/login?next={quote(target)}", status_code=303)
+    if not public:      # pages and answers behind the login: no proxy or browser keeps a copy
+        response.headers.setdefault("Cache-Control", "private, no-store")
+    return response
 
 
+app.add_middleware(BodyLimit)
 app.add_middleware(HostCheck, allowed_hosts=settings.allowed_hosts)   # outermost: runs before the login
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 templates = Jinja2Templates(directory=HERE / "templates",
@@ -169,6 +314,48 @@ templates.env.globals["asset_v"] = static_version()
 
 
 # ---- helpers ------------------------------------------------------------------
+class PublicCache:
+    """Answers of the public pages' API, kept for a few seconds. Each one reads every public visit, and anyone on
+    the network can ask as often as they like. Emptied when something is changed through the site; a new visit from
+    the camera shows a few seconds later instead. UNSUB_PUBLIC_CACHE_SECONDS=0 turns it off (the tests do)."""
+
+    MAX = 256
+
+    def __init__(self) -> None:
+        self.seconds = float(env("UNSUB_PUBLIC_CACHE_SECONDS", "5"))
+        self._kept: dict[tuple, tuple[float, Any]] = {}
+        self._lock = threading.Lock()
+
+    def get(self, key: tuple, make):
+        if self.seconds <= 0:
+            return make()
+        key = (settings.public_footage, *key)
+        now = time.monotonic()
+        with self._lock:
+            hit = self._kept.get(key)
+        if hit and now - hit[0] < self.seconds:
+            return hit[1]
+        value = make()
+        with self._lock:
+            if len(self._kept) >= self.MAX:
+                self._kept.pop(next(iter(self._kept)))
+            self._kept.pop(key, None)
+            self._kept[key] = (now, value)
+        return value
+
+    def clear(self) -> None:
+        with self._lock:
+            self._kept.clear()
+
+
+public_cache = PublicCache()
+
+
+def known_species(name: str | None) -> bool:
+    return name is None or db.one("SELECT 1 FROM species WHERE name=?", name) is not None or name == "Mystery bird"
+
+
+
 def species_index() -> dict[str, str]:
     return {r["name"].lower(): r["name"] for r in db.q("SELECT name FROM species")}
 
@@ -199,13 +386,37 @@ def about_links(names) -> dict[str, dict[str, str]]:
 # from the list: nothing filters people, so Uncertain, catch-alls and free text wait for a human.
 # A visit without a clip (the camera bridge could not fetch one) is still a visit: the home page shows its best
 # frame instead. Only the /clips route needs a clip.
-PUBLIC_VISIT = """v.excluded=0 AND COALESCE(l.species, v.rec_species) != 'Empty'
+# A visit with a person in it is never public, whoever said so (your label, the trained model) and whether it is the
+# visit's species or one of several: not on the kids' page, not as a picture or clip, not on a portal.
+NOT_PRIVATE = f"""LOWER(COALESCE(l.species, v.rec_species, '')) != '{PRIVATE.lower()}'
+                  AND NOT EXISTS (SELECT 1 FROM json_each(COALESCE({ALSO}, '[]'))
+                                  WHERE LOWER(value) = '{PRIVATE.lower()}')"""
+PUBLIC_VISIT = f"""v.excluded=0 AND COALESCE(l.species, v.rec_species) != 'Empty'
                   AND (l.species IS NOT NULL OR (v.rec_species IN (SELECT name FROM species)
-                                                 AND v.rec_species NOT IN ('Other animal', 'Unknown bird')))"""
+                                                 AND v.rec_species NOT IN ('Other animal', 'Unknown bird')))
+                  AND {NOT_PRIVATE}"""
+# "Shown without a login" set to confirmed visits only: a person has labelled it, and not as Empty.
+PUBLIC_CONFIRMED = f"v.excluded=0 AND l.species IS NOT NULL AND l.species != 'Empty' AND {NOT_PRIVATE}"
+
+
+def public_where() -> str:
+    """The SQL for a public visit under the current "Shown without a login" setting. With login for every page
+    the visits are the recognised ones too: the login is asked for before any of them is served."""
+    return PUBLIC_CONFIRMED if settings.public_footage == "confirmed" else PUBLIC_VISIT
+
+
+def visit_by_key(key: str):
+    """A visit by the name in a public address: its public id, or (links made before 0.32, and pages behind the
+    login) its trace id."""
+    return db.one("SELECT * FROM visits WHERE pid=?", key) or db.one("SELECT * FROM visits WHERE trace_id=?", key)
+
+
+def is_private(species: str | None) -> bool:
+    return (species or "").lower() == PRIVATE.lower()
 
 
 def public_visit(trace_id: str) -> bool:
-    return db.one(f"SELECT 1 FROM visits v LEFT JOIN labels l USING(trace_id) WHERE v.trace_id=? AND {PUBLIC_VISIT}",
+    return db.one(f"SELECT 1 FROM visits v LEFT JOIN labels l USING(trace_id) WHERE v.trace_id=? AND {public_where()}",
                   trace_id) is not None
 
 
@@ -238,6 +449,16 @@ def visit_disagrees(trace_id: str, index: dict[str, str]) -> bool:
     return disagreement(model and {**model, "species": canonical(model["species"], index)}, cons)
 
 
+def visit_uncertain(trace_id: str, index: dict[str, str]) -> bool:
+    """Worth a closer look before confirming (Review's "Uncertain" filter): the combined guess on the card is
+    uncertain or not in the species list, there is a second species to check, the model and LM Studio disagree, or
+    someone marked it Wrong bird?."""
+    d = recognizer.decide_visit(trace_id)[0]
+    return (d["source"] == "uncertain" or bool(d["also"] or d["maybe"]) or (d["species"] or "").strip().lower() not in index
+            or visit_disagrees(trace_id, index)
+            or db.one("SELECT 1 FROM visits WHERE trace_id=? AND flagged IS NOT NULL", trace_id) is not None)
+
+
 def visit_json(v, index: dict[str, str]) -> dict[str, Any]:
     frames = [dict(f) for f in db.q("""SELECT f.*, d.source det_source, d.label det_label, d.score det_score,
                                               d.x1, d.y1, d.x2, d.y2 FROM frames f
@@ -263,8 +484,10 @@ def visit_json(v, index: dict[str, str]) -> dict[str, Any]:
     named = (label["species"] if label else None) or \
         (v["rec_species"] if v["rec_species"] not in (None, "Uncertain") else None) or (cons or {}).get("species")
     clip_name = clip_basename(v, named) + ".mp4" if v["clip"] else None
-    return {**dict(v), "check": dict(check) if check else None, "clip_name": clip_name,
-            "clip_href": f"/clips/{v['trace_id']}/{clip_name}" if clip_name else None,
+    # The serial number stays in the database: pages get the feeder's name (feeders.py), if there are several.
+    visit = {k: x for k, x in dict(v).items() if k not in ("serial", "camera")}
+    return {**visit, "feeder": feeders.of_visit(db, v["serial"]), "check": dict(check) if check else None, "clip_name": clip_name,
+            "clip_href": f"/clips/{v['pid']}/{clip_name}" if clip_name else None,
             "frames": frames, "suggestions": [s for s in sugg if s["source"] in ("vlm", "motion")],
             "consensus": cons, "bioclip": others.get("bioclip"), "model": others.get("model"),
             "disagree": disagreement(model_sugg, cons),
@@ -274,17 +497,42 @@ def visit_json(v, index: dict[str, str]) -> dict[str, Any]:
                        "also_seen": json.loads(label["also_seen"] or "[]")} if label else None)}
 
 
+def feeder_filter(feeder: int | None) -> tuple[str, list[Any]]:
+    """SQL (and its arguments) for the visits of one feeder, by its id; nothing for all of them."""
+    return ("", []) if feeder is None else (" AND v.serial=(SELECT serial FROM feeders WHERE id=?)", [feeder])
+
+
+def feeder_serial(feeder: int | None) -> str | None:
+    """The serial number of the feeder with this id (None: all of them), or a 404."""
+    try:
+        return feeders.serial_of(db, feeder)
+    except KeyError:
+        raise HTTPException(404, "no such feeder")
+
+
+def feeder_counts(rows) -> list[dict[str, Any]]:
+    """Every feeder with its number of visits in `rows`; an empty list with a single feeder."""
+    n: dict[str, int] = {}
+    for r in rows:
+        n[r["serial"]] = n.get(r["serial"], 0) + 1
+    return [{"id": f["id"], "name": f["name"], "visits": n.get(f["serial"], 0)} for f in feeders.several(db)]
+
+
 def review_json(v, index: dict[str, str]) -> dict[str, Any]:
     """visit_json plus "best": the combined guess Home Assistant would get now (model and LM Studio together,
-    see recognition.decide), worked out live for an unlabelled visit. When that is Uncertain, its likelier half."""
+    see recognition.decide), worked out live for an unlabelled visit. When that is Uncertain, its likelier half.
+    And "seen", when the frames show a second species: which one each frame shows, and the species besides best."""
     out = visit_json(v, index)
-    best = None
+    best = seen = None
     if not out["label"]:
         d = recognizer.decide_visit(v["trace_id"])[0]
         name = canonical(d["guess"] if d["source"] == "uncertain" else d["species"], index)
         if name:
             best = {"species": name, "source": d["source"], "confidence": d["confidence"]}
-    return {**out, "best": best}
+        others = [s for s in [*d["also"], *d["maybe"]] if s.lower() in index and s != name]
+        if best and others:
+            seen = birds.split(birds.evidence(db, v["trace_id"], recognizer.canonical), [name, *others], name)
+    return {**out, "best": best, "seen": seen}
 
 
 # ---- pages ----------------------------------------------------------------------
@@ -358,6 +606,34 @@ def api_settings_save(changes: dict[str, Any]):
     return {"prefs": prefs.describe()}
 
 
+def feeder_settings() -> dict[str, Any]:
+    return {"feeders": [{k: f[k] for k in ("id", "name", "bridge_name", "own_name")} for f in feeders.several(db)]}
+
+
+@app.get("/api/feeders")
+def api_feeders():
+    """The feeders and their names, for the filters and the Settings page. Empty with a single feeder."""
+    return feeder_settings()
+
+
+class FeederIn(BaseModel):
+    name: str = ""   # empty: back to the camera bridge's name
+
+
+@app.put("/api/feeders/{feeder_id}")
+def api_feeder_rename(feeder_id: int, body: FeederIn):
+    if len(" ".join(body.name.split())) > feeders.MAX_NAME:
+        raise HTTPException(400, f"a feeder's name can be at most {feeders.MAX_NAME} characters")
+    if not feeders.rename(db, feeder_id, body.name):
+        raise HTTPException(404, "no such feeder")
+    if settings.ha_publish:
+        try:
+            recognizer.publish_current()
+        except Exception as err:  # never fail the rename because of MQTT
+            LOG.warning("HA refresh after a feeder rename failed: %s", err)
+    return feeder_settings()
+
+
 @app.get("/admin/patterns", response_class=HTMLResponse)
 def page_patterns(request: Request):
     return _page(request, "patterns.html", "patterns")
@@ -425,15 +701,25 @@ def do_login(request: Request, password: str = Form(""), next: str = Form("/admi
 def logout(request: Request):
     base = base_path(request)
     r = RedirectResponse(f"{base}/", status_code=303)
-    r.delete_cookie(COOKIE)
-    if base:
-        r.delete_cookie(COOKIE, path=base)
+    # The old name only if it is this station's login: another one on this computer may be using it.
+    for name in {COOKIE, OLD_COOKIE} if auth.valid(request.cookies.get(OLD_COOKIE)) else {COOKIE}:
+        auth.end(request.cookies.get(name))     # ended here too, so a copy of the cookie is no use
+        r.delete_cookie(name)
+        if base:
+            r.delete_cookie(name, path=base)
     return r
 
 
 @app.get("/api/public/day")
 def api_public_day(day: str | None = None, species: str | None = None):
     """The kids' page: a day's public visits (PUBLIC_VISIT), newest first."""
+    if known_species(species):
+        return public_cache.get(("day", day, species), lambda: public_day(day, species))
+    # A name that isn't on the list matches no visit: one kept answer serves them all.
+    return {**public_cache.get(("day", day, "\0"), lambda: public_day(day, species)), "species": species}
+
+
+def public_day(day: str | None, species: str | None) -> dict[str, Any]:
     from datetime import date, datetime, timedelta
     from .recognition import day_colours
     try:
@@ -442,12 +728,14 @@ def api_public_day(day: str | None = None, species: str | None = None):
         raise HTTPException(400, "day must be YYYY-MM-DD")
     start = datetime(d.year, d.month, d.day).astimezone().timestamp()
     end = (datetime(d.year, d.month, d.day) + timedelta(days=1)).astimezone().timestamp()
-    rows = db.q(f"""SELECT v.*, COALESCE(l.species, v.rec_species) shown, l.also FROM visits v
+    rows = db.q(f"""SELECT v.*, COALESCE(l.species, v.rec_species) shown, {ALSO} also FROM visits v
                     LEFT JOIN labels l USING(trace_id)
-                    WHERE v.ts >= ? AND v.ts < ? AND {PUBLIC_VISIT}
+                    WHERE v.ts >= ? AND v.ts < ? AND {public_where()}
                     ORDER BY v.ts""", start, end)
     also = {r["trace_id"]: [s for s in json.loads(r["also"] or "[]") if s != r["shown"]] for r in rows}
     colours = day_colours([s for r in rows for s in [r["shown"], *also[r["trace_id"]]]])
+    by_feeder = feeder_counts(rows)
+    feeder_ids = {f["serial"]: f["id"] for f in feeders.several(db)}
     out, counts = [], {}
     for r in rows:
         name = "Mystery bird" if r["shown"] in ("Uncertain", "Unknown bird") else r["shown"]
@@ -459,16 +747,17 @@ def api_public_day(day: str | None = None, species: str | None = None):
         posters = {}
         for s in [name, *also[r["trace_id"]]]:   # each species' own frame, for the chip it is found by
             f = recognizer.best_frame(r["trace_id"], s if s != "Mystery bird" else None)
-            posters[s] = f"/img/{f['thumb'] or f['path']}" if f else None
+            posters[s] = f"/api/public/picture/{f['id']}" if f else None
         clip = clip_basename(r, None if name == "Mystery bird" else name) + ".mp4" if r["clip"] else None
-        out.append({"trace_id": r["trace_id"], "ts": r["ts"], "species": tile,
+        out.append({"id": r["pid"], "ts": r["ts"], "species": tile, "feeder": feeder_ids.get(r["serial"]),
                     "also": [s for s in [name, *also[r["trace_id"]]] if s != tile],
                     "dot": colours.get(r["shown"] if tile == name else tile, ""),
-                    "clip": clip and f"/clips/{r['trace_id']}/{clip}", "poster": posters.get(tile), "posters": posters})
+                    "clip": clip and f"/clips/{r['pid']}/{clip}", "poster": posters.get(tile), "posters": posters})
     out.reverse()   # newest first
     return {"day": d.isoformat(), "today": d == datetime.now().date(), "species": species,
             "weather": patterns.current(db) if d == datetime.now().date() else None,
-            "counts": dict(sorted(counts.items(), key=lambda kv: -kv[1])), "visits": out, "about": about_links(counts),
+            "counts": dict(sorted(counts.items(), key=lambda kv: -kv[1])), "feeders": by_feeder,
+            "visits": out, "about": about_links(counts),
             "dots": {("Mystery bird" if s in ("Uncertain", "Unknown bird") else s): c for s, c in colours.items()}}
 
 
@@ -480,48 +769,83 @@ def page_collection(request: Request):
 
 
 def portrait_url(trace_id: str, species: str, pick: int | None = None) -> str:
-    """The collection book's picture of `species` from a visit; `pick` (the chosen frame) changes the address, so a
-    browser that cached the old picture fetches the new one."""
-    return f"/api/public/portrait/{quote(trace_id)}?species={quote(species)}" + (f"&pick={pick}" if pick else "")
+    """The collection book's picture of `species` from a visit, under the visit's public id; `pick` (the chosen
+    frame) changes the address, so a browser that cached the old picture fetches the new one."""
+    pid = db.one("SELECT pid FROM visits WHERE trace_id=?", trace_id)["pid"]
+    return f"/api/public/portrait/{pid}?species={quote(species)}" + (f"&pick={pick}" if pick else "")
 
 
 @app.get("/api/public/collection")
-def api_public_collection(year: int | None = None):
+def api_public_collection(year: int | None = None, feeder: int | None = None):
     """Bird species with a public visit in `year` (default this year): first seen, visits, the visit with the
-    best portrait. Plus the active birds on the species list not found yet."""
+    best portrait. Plus the active birds on the species list not found yet. `feeder` keeps one feeder's visits."""
+    return public_cache.get(("collection", year, feeder), lambda: public_collection(year, feeder))
+
+
+def public_collection(year: int | None, feeder: int | None) -> dict[str, Any]:
     from datetime import datetime
     year = year or datetime.now().year
     if not 2000 <= year <= 2100:
         raise HTTPException(400, "bad year")
+    feeder_serial(feeder)      # 404 for one that doesn't exist
+    found, to_find = collect_species(year, feeder)
+    first_ts = db.one("SELECT MIN(ts) t FROM visits")["t"]
+    return {"year": year, "first_year": datetime.fromtimestamp(first_ts).year if first_ts else year,
+            "feeders": [{"id": f["id"], "name": f["name"]} for f in feeders.several(db)],
+            "found": [{"species": b["species"], "first": b["first"], "visits": b["visits"], "chosen": b["pick"] is not None,
+                       "portrait": portrait_url(b["trace"], b["species"], b["pick"])} for b in found],
+            "to_find": to_find}
+
+
+def collection_pages(since: float, without: set[str]) -> list[dict[str, Any]]:
+    """The whole collection book for the viewing portal (portal.py): a page per year, and per feeder when there are
+    several. Only visits after `since`, and none of `without` (trace ids)."""
+    from datetime import datetime
+    first = db.one(f"""SELECT MIN(v.ts) t FROM visits v LEFT JOIN labels l USING(trace_id)
+                       WHERE v.ts >= ? AND {public_where()}""", since)["t"]
+    now = datetime.now().year
+    pages = []
+    for year in range(max(now - 9, datetime.fromtimestamp(first).year if first else now), now + 1):
+        for f in [None, *feeders.several(db)]:
+            found, to_find = collect_species(year, f and f["id"], since, without)
+            pages.append({"year": year, "feeder": f and f["name"], "found": found, "to_find": to_find})
+    return pages
+
+
+def collect_species(year: int, feeder: int | None, since: float = 0,
+                    without: set[str] | frozenset[str] = frozenset()) -> tuple[list[dict[str, Any]], list[str]]:
+    """The bird species found in `year`, in the order first seen, and the names still to find. `trace` is the visit
+    with the best portrait, `pick` the frame when a person chose it."""
+    from datetime import datetime
     start, end = datetime(year, 1, 1).astimezone().timestamp(), datetime(year + 1, 1, 1).astimezone().timestamp()
+    only, only_args = feeder_filter(feeder)
     birds = {r["name"]: r for r in db.q("SELECT name, scientific, active FROM species WHERE kind='bird'")
              if r["name"] != "Unknown bird"}
     rows = db.q(f"""SELECT v.trace_id, v.ts, v.rec_conf, COALESCE(l.species, v.rec_species) shown, l.species labelled,
-                           l.also FROM visits v LEFT JOIN labels l USING(trace_id)
-                    WHERE v.ts >= ? AND v.ts < ? AND {PUBLIC_VISIT} ORDER BY v.ts""", start, end)
+                           {ALSO} also FROM visits v LEFT JOIN labels l USING(trace_id)
+                    WHERE v.ts >= ? AND v.ts < ? AND {public_where()}{only} ORDER BY v.ts""", max(start, since), end, *only_args)
     found: dict[str, dict[str, Any]] = {}
     for r in rows:
+        if r["trace_id"] in without:
+            continue
         for sp in [r["shown"], *[s for s in json.loads(r["also"] or "[]") if s != r["shown"]]]:
             if sp not in birds:
                 continue
             # The portrait: a visit that is mainly this bird (an Also seen one may not show it best); then one you
             # labelled; then the surest; then the latest.
             rank = (sp == r["shown"], r["labelled"] is not None, r["rec_conf"] or 0, r["ts"])
-            it = found.setdefault(sp, {"species": sp, "first": r["ts"], "visits": 0, "rank": None})
+            it = found.setdefault(sp, {"species": sp, "first": r["ts"], "visits": 0, "rank": None, "pick": None})
             it["visits"] += 1
             it.setdefault("traces", set()).add(r["trace_id"])
             if it["rank"] is None or rank > it["rank"]:
-                it.update(rank=rank, portrait=portrait_url(r["trace_id"], sp))
+                it.update(rank=rank, trace=r["trace_id"])
     for sp, it in found.items():   # a picture a person chose wins, when its visit counts for this year
         chosen = recognizer.chosen_frame(sp)
-        it["chosen"] = bool(chosen and chosen["trace_id"] in it["traces"])
-        if it["chosen"]:
-            it["portrait"] = portrait_url(chosen["trace_id"], sp, chosen["id"])
-    first_ts = db.one("SELECT MIN(ts) t FROM visits")["t"]
-    return {"year": year, "first_year": datetime.fromtimestamp(first_ts).year if first_ts else year,
-            "found": sorted(({k: v for k, v in it.items() if k not in ("rank", "traces")} for it in found.values()),
-                            key=lambda x: x["first"]),
-            "to_find": sorted(n for n, r in birds.items() if r["active"] and n not in found)}
+        if chosen and chosen["trace_id"] in it["traces"]:
+            it.update(trace=chosen["trace_id"], pick=chosen["id"])
+    return (sorted(({k: v for k, v in it.items() if k not in ("rank", "traces")} for it in found.values()),
+                   key=lambda x: x["first"]),
+            sorted(n for n, r in birds.items() if r["active"] and n not in found))
 
 
 @app.get("/api/public/species")
@@ -533,6 +857,8 @@ def api_public_species():
     month = datetime.now().month
     out = []
     for r in db.q("SELECT name, scientific, kind FROM species ORDER BY kind DESC, name"):
+        if is_private(r["name"]):
+            continue
         lvl = season_level(r["name"], month)
         out.append({"name": r["name"], "scientific": r["scientific"] or "", "kind": r["kind"], "season": lvl,
                     "season_text": SEASON_WORDS.get(lvl) if lvl is not None else None})
@@ -540,15 +866,17 @@ def api_public_species():
 
 
 class FlagIn(BaseModel):
-    note: str = ""
+    note: str = Field("", max_length=2000)      # kept to 80 characters below; a species name fits many times
 
 
-@app.post("/api/public/flag/{trace_id}")
-def api_public_flag(request: Request, trace_id: str, body: FlagIn):
+@app.post("/api/public/flag/{key}")
+def api_public_flag(request: Request, key: str, body: FlagIn):
     """"Wrong bird?" from the home page: the visit goes into Review's Flagged queue until someone labels it.
     Only visits the home page shows; the note is plain text, kept short."""
-    if not public_visit(trace_id):
+    v = visit_by_key(key)
+    if not v or not public_visit(v["trace_id"]):
         raise HTTPException(404, "not found")
+    trace_id = v["trace_id"]
     client = (request.scope.get("client") or ("",))[0]
     if flag_limit.blocked(client):
         raise HTTPException(429, "too many flags, try again later")
@@ -559,17 +887,46 @@ def api_public_flag(request: Request, trace_id: str, body: FlagIn):
 
 
 @app.get("/api/public/species-card")
-def api_public_species_card(species: str):
+def api_public_species_card(species: str, feeder: int | None = None):
     """The trading card for a species on the home page: its stats from public visits only (the same visits the
-    home page shows), its best portrait, and where to read about it."""
+    home page shows), its best portrait, and where to read about it. `feeder` counts one feeder's visits only."""
+    if not db.one("SELECT 1 FROM species WHERE name=?", species):
+        raise HTTPException(404, "not found")
+    return public_cache.get(("card", species, feeder), lambda: public_species_card(species, feeder))
+
+
+def portal_cards(since: float, without: set[str]) -> list[dict[str, Any]]:
+    """The card of every species the viewing portal may show, for all feeders together and for each. Only visits after
+    `since`, and none of `without` (trace ids)."""
+    names = {s for r in db.q(f"""SELECT COALESCE(l.species, v.rec_species) shown, {ALSO} also FROM visits v
+                                 LEFT JOIN labels l USING(trace_id) WHERE v.ts >= ? AND {public_where()}
+                                 GROUP BY shown, also""", since)
+             for s in [r["shown"], *json.loads(r["also"] or "[]")]}
+    out = []
+    for species in sorted(names):
+        for f in [None, *feeders.several(db)]:
+            try:
+                card = public_species_card(species, f and f["id"], since, without)
+            except HTTPException:       # no card for a mystery bird
+                break
+            if card["all_time"]:
+                out.append(card | {"feeder": f and f["name"]})
+    return out
+
+
+def public_species_card(species: str, feeder: int | None, since: float = 0,
+                        without: set[str] | frozenset[str] = frozenset()) -> dict[str, Any]:
     from collections import Counter
     from datetime import datetime, timedelta
     sp = db.one("SELECT name, scientific, kind, note FROM species WHERE name=?", species)
-    if not sp or sp["name"] in ("Empty", "Uncertain", "Unknown bird", "Other animal"):
+    if not sp or sp["name"] in ("Empty", "Uncertain", "Unknown bird", "Other animal") or is_private(sp["name"]):
         raise HTTPException(404, "not found")
+    feeder_serial(feeder)      # 404 for one that doesn't exist
+    only, only_args = feeder_filter(feeder)
     rows = db.q(f"""SELECT v.trace_id, v.ts, v.rec_conf, COALESCE(l.species, v.rec_species) shown, l.species labelled,
-                           l.count, l.also FROM visits v LEFT JOIN labels l USING(trace_id)
-                    WHERE {PUBLIC_VISIT} ORDER BY v.ts""")
+                           l.count, {ALSO} also FROM visits v LEFT JOIN labels l USING(trace_id)
+                    WHERE v.ts >= ? AND {public_where()}{only} ORDER BY v.ts""", since, *only_args)
+    rows = [r for r in rows if r["trace_id"] not in without]
     mine = [r for r in rows if r["shown"] == species or species in json.loads(r["also"] or "[]")]
     now = datetime.now()
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -584,8 +941,8 @@ def api_public_species_card(species: str):
     hours = Counter(datetime.fromtimestamp(r["ts"]).hour for r in mine if r["ts"] >= now.timestamp() - 90 * 86400)
     most = max([r["count"] or 1 for r in mine if r["shown"] == species] or [0])
     vlm = db.one(f"""SELECT MAX(s.count) n FROM suggestions s JOIN visits v USING(trace_id) LEFT JOIN labels l USING(trace_id)
-                     WHERE {PUBLIC_VISIT} AND s.source='vlm' AND s.bird_present=1 AND LOWER(s.species)=LOWER(?)
-                       AND l.count IS NULL""", species)
+                     WHERE {public_where()} AND s.source='vlm' AND s.bird_present=1 AND LOWER(s.species)=LOWER(?)
+                       AND l.count IS NULL{only}""", species, *only_args)
     most = max(most, min(vlm["n"] or 0, 20))
     totals = Counter()
     for r in rows:
@@ -622,12 +979,30 @@ def _portrait(trace_id: str, species: str) -> bytes | None:
     return recognizer.portrait(trace_id, species)
 
 
-@app.get("/api/public/portrait/{trace_id}")
-def api_public_portrait(trace_id: str, species: str = "", pick: int = 0):
+@app.get("/api/public/picture/{frame_id}")
+def api_public_picture(frame_id: int):
+    """A kept frame of a public visit (its small copy, when there is one), by the frame's number: the address holds
+    nothing of the camera's. /img/ has the folder, named after the trace id, in it."""
+    f = db.one("SELECT trace_id, path, thumb FROM frames WHERE id=? AND rejected=0", frame_id)
+    if not f or not public_visit(f["trace_id"]):
+        raise HTTPException(404, "not found")
+    root = settings.image_dir.resolve()
+    file = (root / (f["thumb"] or f["path"])).resolve()
+    if not file.is_relative_to(root) or not file.is_file():
+        raise HTTPException(404, "not found")
+    return FileResponse(file)
+
+
+@app.get("/api/public/portrait/{key}")
+def api_public_portrait(key: str, species: str = "", pick: int = 0):
     """A square crop of the bird from a public visit's best frame (the collection book's pictures). `pick` only
     keeps browsers from showing a cached picture after a person chooses another one."""
-    if not public_visit(trace_id):
+    v = visit_by_key(key)
+    if not v or not public_visit(v["trace_id"]):
         raise HTTPException(404, "not found")
+    trace_id = v["trace_id"]
+    if species and not db.one("SELECT 1 FROM species WHERE name=?", species):
+        raise HTTPException(404, "not found")     # a made-up name would only fill the cache with new crops
     try:
         jpeg = _portrait(trace_id, species)
     except (OSError, ValueError):
@@ -642,6 +1017,17 @@ class PortraitIn(BaseModel):
     frame_id: int | None = None   # None: back to the automatic picture
 
 
+def portal_choices(sent: set[str]) -> list[dict[str, Any]]:
+    """The frames a viewer of the portal can choose as a species' picture: those of its newest visits there."""
+    species = {s for r in db.q(f"""SELECT v.trace_id, COALESCE(l.species, v.rec_species) shown, {ALSO} also FROM visits v
+                                   LEFT JOIN labels l USING(trace_id) WHERE {public_where()}""") if r["trace_id"] in sent
+               for s in [r["shown"], *json.loads(r["also"] or "[]")]}
+    known = {r["name"] for r in db.q("SELECT name FROM species")} - {"Uncertain", "Unknown bird"}
+    return [{"species": s, "trace": v["trace_id"], "frame": f["id"], "t": f["t"], "score": f["score"],
+             "path": f["thumb"] or f["path"]}
+            for s in sorted(species & known) for v, f in portrait_frames(s) if v["trace_id"] in sent]
+
+
 def portrait_frames(species: str, year: int | None = None) -> list[Any]:
     """Frames that may be `species`' picture: kept frames of public visits it is in (in `year`, if given), never
     a frame a person marked as another species. Newest visits first, best frames first within a visit."""
@@ -652,8 +1038,8 @@ def portrait_frames(species: str, year: int | None = None) -> list[Any]:
         when = " AND v.ts >= ? AND v.ts < ?"
         args += [datetime(year, 1, 1).astimezone().timestamp(), datetime(year + 1, 1, 1).astimezone().timestamp()]
     visits = db.q(f"""SELECT v.trace_id, v.ts FROM visits v LEFT JOIN labels l USING(trace_id)
-                      WHERE {PUBLIC_VISIT} AND (COALESCE(l.species, v.rec_species) = ?
-                        OR EXISTS (SELECT 1 FROM json_each(COALESCE(l.also, '[]')) WHERE value = ?)){when}
+                      WHERE {public_where()} AND (COALESCE(l.species, v.rec_species) = ?
+                        OR EXISTS (SELECT 1 FROM json_each(COALESCE({ALSO}, '[]')) WHERE value = ?)){when}
                       ORDER BY v.ts DESC LIMIT 60""", *args)
     out = []
     for v in visits:
@@ -669,8 +1055,8 @@ def portrait_frame_ok(species: str, frame_id: int) -> bool:
     """Can this frame be `species`' picture? A kept frame of a public visit the species is in, not one a person
     marked as another species."""
     f = db.one(f"""SELECT f.trace_id FROM frames f JOIN visits v USING(trace_id) LEFT JOIN labels l USING(trace_id)
-                   WHERE f.id=? AND f.rejected=0 AND {PUBLIC_VISIT} AND (COALESCE(l.species, v.rec_species) = ?
-                     OR EXISTS (SELECT 1 FROM json_each(COALESCE(l.also, '[]')) WHERE value = ?))""",
+                   WHERE f.id=? AND f.rejected=0 AND {public_where()} AND (COALESCE(l.species, v.rec_species) = ?
+                     OR EXISTS (SELECT 1 FROM json_each(COALESCE({ALSO}, '[]')) WHERE value = ?))""",
                frame_id, species, species)
     return bool(f) and frame_id not in recognizer.species_frames(f["trace_id"], species)[1]
 
@@ -692,12 +1078,19 @@ def api_set_species_portrait(body: PortraitIn):
     Only a frame of a public visit the species is in."""
     if not db.one("SELECT 1 FROM species WHERE name=?", body.species):
         raise HTTPException(404, "unknown species")
-    if body.frame_id is not None and not portrait_frame_ok(body.species, body.frame_id):
+    if not set_portrait(body.species, body.frame_id):
         raise HTTPException(400, "that frame isn't a picture of this bird")
-    with db.tx() as c:
-        c.execute("UPDATE species SET portrait_frame=? WHERE name=?", (body.frame_id, body.species))
-    _portrait.cache_clear()
     return {"ok": True, "chosen": body.frame_id}
+
+
+def set_portrait(species: str, frame_id: int | None) -> bool:
+    """False: that frame can't be this species' picture."""
+    if frame_id is not None and not portrait_frame_ok(species, frame_id):
+        return False
+    with db.tx() as c:
+        c.execute("UPDATE species SET portrait_frame=? WHERE name=?", (frame_id, species))
+    _portrait.cache_clear()
+    return True
 
 
 # ---- API ------------------------------------------------------------------------
@@ -727,28 +1120,60 @@ CHECK_JOIN = """LEFT JOIN models m ON m.active=1
 
 
 @app.get("/api/visits")
-def api_visits(queue: str = "review", limit: int = 20, offset: int = 0, species: str | None = None):
+def api_visits(queue: str = "review", limit: int = 20, offset: int = 0, species: str | None = None,
+               feeder: int | None = None, uncertain: bool | None = None):
+    return visits_page(queue, limit, offset, species, feeder, uncertain)
+
+
+class MoreIn(BaseModel):
+    loaded: list[str] = Field(max_length=20000)     # the visits already on the page
+    queue: str = "review"
+    limit: int = 20
+    feeder: int | None = None
+    uncertain: bool | None = None
+
+
+@app.post("/api/visits/more")
+def api_visits_more(body: MoreIn):
+    """The next visits of a queue: its first ones that aren't on the page yet. An offset would skip visits, because
+    labelling takes them out of the queue, and repeat some when new ones arrive. A POST, since the list gets too
+    long for a URL; it changes nothing. `total` counts what is left, these included."""
+    return visits_page(body.queue, body.limit, feeder=body.feeder, uncertain=body.uncertain,
+                       loaded=body.loaded)
+
+
+def visits_page(queue: str, limit: int, offset: int = 0, species: str | None = None, feeder: int | None = None,
+                uncertain: bool | None = None, loaded: list[str] | None = None) -> dict[str, Any]:
+    """`uncertain`: only the visits visit_uncertain() picks (True), or only the others (False)."""
     where = QUEUES.get(queue)
     if where is None:
         raise HTTPException(400, "unknown queue")
+    limit, offset = max(0, min(limit, 100)), max(0, offset)     # SQLite reads LIMIT -1 as "no limit"
     args: list[Any] = []
     if species:
         where += " AND l.species=?"
         args.append(species)
+    only, only_args = feeder_filter(feeder)
+    where += only
+    args += only_args
+    if loaded:
+        where += " AND v.trace_id NOT IN (SELECT value FROM json_each(?))"
+        args.append(json.dumps(loaded))
     index = species_index()
-    if queue == "disagree":   # needs the consensus, which is worked out in Python: filter, then page
+    order = ("c.p_label ASC, v.ts DESC" if queue == "check" else "v.flagged DESC" if queue == "flagged"
+             else "v.ts DESC" if queue == "disagree" else "(v.rec_source='uncertain') DESC, v.ts DESC")
+    if queue == "disagree" or uncertain is not None:   # worked out in Python: filter, then page
         ids = [r["trace_id"] for r in db.q(f"""SELECT v.trace_id FROM visits v LEFT JOIN labels l USING(trace_id)
-                                               WHERE {where} ORDER BY v.ts DESC""", *args)
-               if visit_disagrees(r["trace_id"], index)]
-        page = ids[offset:offset + min(limit, 100)]
+                                               {CHECK_JOIN} WHERE {where} ORDER BY {order}""", *args)
+               if (queue != "disagree" or visit_disagrees(r["trace_id"], index))
+               and (uncertain is None or visit_uncertain(r["trace_id"], index) == uncertain)]
+        page = ids[offset:offset + limit]
         rows = [db.one("SELECT * FROM visits WHERE trace_id=?", t) for t in page]
         return {"total": len(ids), "visits": [review_json(v, index) for v in rows if v]}
     total = db.one(f"SELECT COUNT(*) n FROM visits v LEFT JOIN labels l USING(trace_id) {CHECK_JOIN} WHERE {where}",
                    *args)["n"]
-    order = ("c.p_label ASC, v.ts DESC" if queue == "check" else "v.flagged DESC" if queue == "flagged"
-             else "(v.rec_source='uncertain') DESC, v.ts DESC")
     rows = db.q(f"""SELECT v.* FROM visits v LEFT JOIN labels l USING(trace_id) {CHECK_JOIN} WHERE {where}
-                    ORDER BY {order} LIMIT ? OFFSET ?""", *args, min(limit, 100), offset)
+                    ORDER BY {order} LIMIT ? OFFSET ?""", *args, limit, offset)
     return {"total": total, "visits": [review_json(v, index) for v in rows]}
 
 
@@ -1011,8 +1436,8 @@ def api_species():
 
 
 class SpeciesIn(BaseModel):
-    name: str
-    scientific: str = ""
+    name: str = Field(max_length=80)
+    scientific: str = Field("", max_length=120)
     kind: str = "bird"
 
 
@@ -1150,24 +1575,25 @@ def get_image(request: Request, path: str):
     file = (root / path).resolve()
     if not file.is_relative_to(root) or not file.is_file():
         raise HTTPException(404)
-    return FileResponse(file)
+    return FileResponse(file, headers=private_cache(request))
 
 
-@app.get("/clips/{trace_id}/{name}")
-def get_clip(request: Request, trace_id: str, name: str):
+@app.get("/clips/{key}/{name}")
+def get_clip(request: Request, key: str, name: str):
     """A visit's clip served under a readable name (YYYYMMDD_HHMMSS_species.mp4): plays in the browser and
-    'Save as' / downloads keep that name. The trace id picks the file; a link made before the species was
-    corrected is sent on to the current name. Without a login: public visits only."""
-    v = db.one("SELECT * FROM visits WHERE trace_id=?", trace_id)
+    'Save as' / downloads keep that name. The visit's public id picks the file; a link made with the trace id
+    (before 0.32), or before the species was corrected, is sent on to the current address. Without a login: public
+    visits only."""
+    v = visit_by_key(key)
     if not v or not v["clip"] or not (settings.image_dir / v["clip"]).exists():
         raise HTTPException(404)
-    if not logged_in(request) and not public_visit(trace_id):
+    if not logged_in(request) and not public_visit(v["trace_id"]):
         raise HTTPException(404)
     current = visit_json(v, species_index())["clip_name"]
-    if name != current:
-        return RedirectResponse(f"{base_path(request)}/clips/{quote(trace_id)}/{quote(current)}", status_code=302)
+    if name != current or key != v["pid"]:
+        return RedirectResponse(f"{base_path(request)}/clips/{v['pid']}/{quote(current)}", status_code=302)
     return FileResponse(settings.image_dir / v["clip"], media_type="video/mp4", filename=current,
-                        content_disposition_type="inline")
+                        content_disposition_type="inline", headers=private_cache(request))
 
 
 def trim_existing_clips() -> None:
@@ -1197,8 +1623,9 @@ def trim_existing_clips() -> None:
 
 
 @app.get("/api/gallery")
-def api_gallery(day: str | None = None, species: str | None = None):
-    """A day's visits of one species (confirmed label first, else the recognised result), newest first."""
+def api_gallery(day: str | None = None, species: str | None = None, feeder: int | None = None):
+    """A day's visits of one species (confirmed label first, else the recognised result), newest first.
+    `feeder` keeps one feeder's; "feeders" always counts the whole day."""
     from datetime import date, datetime, timedelta
     try:
         d = date.fromisoformat(day) if day else datetime.now().date()
@@ -1206,11 +1633,15 @@ def api_gallery(day: str | None = None, species: str | None = None):
         raise HTTPException(400, "day must be YYYY-MM-DD")
     start = datetime(d.year, d.month, d.day).astimezone().timestamp()
     end = (datetime(d.year, d.month, d.day) + timedelta(days=1)).astimezone().timestamp()
-    rows = db.q("""SELECT v.*, COALESCE(l.species, v.rec_species) shown, l.species confirmed, l.also
+    rows = db.q(f"""SELECT v.*, COALESCE(l.species, v.rec_species) shown, l.species confirmed, {ALSO} also
                    FROM visits v LEFT JOIN labels l USING(trace_id)
                    WHERE v.ts >= ? AND v.ts < ? AND COALESCE(l.species, v.rec_species) IS NOT NULL
                    ORDER BY v.ts DESC""", start, end)
     also = {r["trace_id"]: [s for s in json.loads(r["also"] or "[]") if s != r["shown"]] for r in rows}
+    by_feeder = feeder_counts([r for r in rows if r["shown"] != "Empty" or also[r["trace_id"]]])
+    if feeder is not None:
+        serial = next((f["serial"] for f in feeders.listing(db) if f["id"] == feeder), None)
+        rows = [r for r in rows if r["serial"] == serial and serial]
     counts: dict[str, int] = {}
     for r in rows:
         for s in [r["shown"], *also[r["trace_id"]]]:
@@ -1223,22 +1654,24 @@ def api_gallery(day: str | None = None, species: str | None = None):
     for r in chosen:
         vj = visit_json(r, index)
         visits.append({k: vj[k] for k in ("trace_id", "time", "ts", "frames", "clip", "clip_url", "rec_species",
-                                          "rec_source", "rec_conf", "rec_guess", "clip_name", "clip_href")} |
+                                          "rec_source", "rec_conf", "rec_guess", "clip_name", "clip_href", "feeder")} |
                       {"species": r["shown"], "also": also[r["trace_id"]], "confirmed": r["confirmed"] is not None,
                        "frame_species": (vj["label"] or {}).get("frame_species", {})})
     return {"day": d.isoformat(), "species": species, "counts": dict(sorted(counts.items(), key=lambda kv: -kv[1])),
-            "visits": visits}
+            "feeders": by_feeder, "visits": visits}
 
 
 @app.get("/api/patterns")
-def api_patterns(days: int = 30):
-    """The Patterns page: visits by hour of day (last `days` days), by week, by temperature; the feeder check."""
+def api_patterns(days: int = 30, feeder: int | None = None):
+    """The Patterns page: visits by hour of day (last `days` days), by week, by temperature, for all feeders or
+    one; the feeder check, always for each of them."""
     if not 1 <= days <= 3660:
         raise HTTPException(400, "days must be 1 to 3660")
-    return {"hours": patterns.by_hour(db, days), "weeks": patterns.by_week(db),
-            "temperature": patterns.by_temperature(db, days),
+    serial = feeder_serial(feeder)
+    return {"hours": patterns.by_hour(db, days, serial=serial), "weeks": patterns.by_week(db, serial=serial),
+            "temperature": patterns.by_temperature(db, days, serial=serial),
             "temp_sensor": {"entity": settings.temp_sensor, "token": bool(settings.ha_token), "error": weather.last_error},
-            "feeder": patterns.feeder_quiet(db, settings.feeder_quiet_h)}
+            "feeder": patterns.feeders_quiet(db, settings.feeder_quiet_h)}
 
 
 @app.get("/api/ebird")
@@ -1281,6 +1714,7 @@ def api_stats():
     counts = {r["status"]: r["n"] for r in db.q("SELECT status, COUNT(*) n FROM visits GROUP BY status")}
     LIVE = "FROM labels JOIN visits USING(trace_id) WHERE excluded=0"
     labelled = db.one(f"SELECT COUNT(*) n {LIVE}")["n"]
+    by_feeder = [{k: f[k] for k in ("name", "visits")} for f in feeder_counts(db.q("SELECT serial FROM visits"))]
     TRAIN_FRAMES = "CASE WHEN train=1 THEN json_array_length(frame_ids) ELSE 0 END"   # count-only frames don't train
     frames = db.one(f"SELECT COALESCE(SUM({TRAIN_FRAMES}),0) n {LIVE}")["n"]
     count_only = db.one(f"SELECT COUNT(*) n {LIVE} AND train=0")["n"]
@@ -1294,7 +1728,10 @@ def api_stats():
         disk = {"free_gb": round(usage.free / 1024 ** 3, 1), "total_gb": round(usage.total / 1024 ** 3, 1)}
     except OSError:
         disk = None
-    return {"version": version_label, "visits": counts, "labelled_visits": labelled, "labelled_frames": frames,
+    return {"version": version_label, "visits": counts, **({"feeders": by_feeder} if by_feeder else {}),
+            **({"chosen_feeders": chosen} if (chosen := feeders.choice(db, collector.wanted)) else {}),
+            **({"portal": portal.stats} if settings.portal_url else {}),
+            "labelled_visits": labelled, "labelled_frames": frames,
             "excluded_visits": excluded, "count_only_visits": count_only,
             "by_species": by_species,
             "vlm_agreement": (round(agree["ok"] / agree["n"], 3) if agree["n"] else None),

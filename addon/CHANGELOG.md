@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.32.0
+
+**When you update**
+
+* Log in once more: a new password or a log out now ends sessions on the station itself, so old cookies stop working.
+* Behind a proxy that serves HTTPS, the proxy has to send `X-Forwarded-Proto` (the README's example does), or
+  `UNSUB_PUBLIC_URL` has to be set. Otherwise the station refuses changes as coming from another site.
+* If you filed people as "Other animal", relabel those visits **Person**. "Other animal" can show without a login.
+* The public API (`/api/public/*`) names a visit by a random `id`. It no longer has `trace_id`.
+
+**New**
+
+* **Which feeder a visit came from.** With two or more cameras, every visit names its feeder on the home page, Review
+  and Gallery, with a filter for one or all, as on Patterns and in the collection book. Names come from the camera
+  bridge, or give a feeder your own on Settings. Serial numbers never show. A replaced camera counts as a second
+  feeder. With one feeder nothing changes.
+* **Each feeder on its own.** The quiet check looks at each feeder separately, and each is a device in Home Assistant
+  with its own last bird, last visit, species and visits today, photo and Quiet sensor. The station's own sensors keep
+  their ids and still cover all feeders. The example `deploy/ha/unsubscribird.yaml` now names the quiet feeder: copy
+  it again if you use it. eBird, FeederWatch and the trained model stay combined.
+* **Choose which feeders a station collects** (option *Only these feeders*, `UNSUB_FEEDERS`), so two stations can run
+  side by side on one bridge, each with its own site, password and species list. See "Two stations" in the README.
+* **A private page for somebody else.** A station can send its named visits to a small site of its own on a rented
+  server, the bird portal (options *Portal address* and *Portal key*). Off unless you set it up. Clips go without
+  sound unless `UNSUB_PORTAL_SOUND=true`. The portal has its own versions and changelog, in `portal/`.
+* **A label for people: Person.** The **Human (h)** button on Review sets it. Such a visit never shows without a
+  login, is never sent to a portal, and loses its clip like an Empty one. The button takes the place of Unknown bird,
+  which is still in the species box.
+* **Shown without a login** (Settings, `UNSUB_PUBLIC_FOOTAGE`): recognised visits (as before), only visits you have
+  confirmed, or nothing.
+* **A name for every bird in every frame.** Each animal the detector finds is named on its own. A second species seen
+  in two or more frames counts by itself, and one that is clear in a single frame is only suggested on Review. Check
+  these: they come filled in on Review, and **+ species ×** takes a wrong one off. Confirm all leaves them out. Visits
+  recognised before the update keep their result.
+* **Review loads more visits as you scroll**, and To review can hide the uncertain visits or show only those. Confirm
+  all saves only what the filter shows, and leaves out visits that haven't been on screen.
+
+**Safer**
+
+* Changes are only accepted from the station's own pages, and every page has security headers.
+* A new `UNSUB_ADMIN_PASSWORD` logs every device out, and **Log out** ends the session on the station too.
+* Public pages know a visit by a random id instead of the camera service's. Old clip links are sent on.
+* Requests over 1 MB are refused, pages behind the login aren't kept by browsers or proxies, pictures from MQTT are
+  checked, and CSV files can't carry formulas.
+* Public counts are kept for 5 seconds (`UNSUB_PUBLIC_CACHE_SECONDS`), so a new visit can take that long to show.
+* transformers 5.25.0. Its security fix (CVE-2026-145808) is for a part this project never runs: see SECURITY.md.
+
 ## 0.31.0
 
 * **Clips from a Home Assistant on HTTPS.** The add-on always fetched clips from `http://homeassistant:8123`,
@@ -30,7 +77,7 @@
   confirmed Empty visits. Doubtful empties always stay in To review. **Back to review** returns one; Settings:
   *File sure Empty visits* turns it off.
 * **Home shows every visit of the day.** The kids' page only listed visits that had a clip, so on a day when the
-  camera bridge fetched few clips it said "2 visits so far today" while the gallery had 24. Visits without a clip
+  camera bridge fetched few clips it counted far fewer visits than the gallery. Visits without a clip
   now show too, with their best frame as a still picture (in the tile and the big viewer), and count on the chips,
   the bird's card and the collection book.
 * **Safer login.** After logging in you only go to a page on this site. A crafted link such as `next=/\host`

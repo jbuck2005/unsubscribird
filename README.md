@@ -112,6 +112,50 @@ Home Assistant login, finds the Mosquitto broker by itself and keeps clips in `/
 Documentation tab has the rest. It's quicker on an x86 mini PC than on a Raspberry Pi; on a 4 GB board such as the
 Home Assistant Green, use Docker on another computer instead.
 
+## A private page for somebody else
+
+A station can stay at home and send its visits to a small site of its own on a rented server, for viewers who each
+have a login. Only named birds go there, clips go without sound, and nothing on the internet reaches into the home.
+It's off unless you set it up. [portal/README.md](portal/README.md) has every step, from an empty server to the first
+viewer, with ready-made images for amd64 and arm64. It has its own version numbers and [changelog](portal/CHANGELOG.md).
+
+## Two stations
+
+One station handles several feeders. Run a second one when a feeder needs its own site, password, species list and
+trained model, for example at another address. Both can use the same bridge and broker, on one computer or two.
+A single station needs none of this.
+
+The second station is a second container with its own `.env`:
+
+```sh
+cp deploy/.env.example deploy/second.env     # then fill it in, with the differences below
+mkdir -p deploy/second-data deploy/second-images
+docker compose -p second -f deploy/docker-compose.yaml --env-file deploy/second.env up -d
+```
+
+Always pass `-p second`: without it, Docker takes the second station for a new version of the first and replaces it.
+
+| In `second.env` | Give it |
+|---|---|
+| `UNSUB_FEEDERS` | the feeder (or feeders) this station collects |
+| `UNSUB_HA_ID`, `UNSUB_HA_TOPIC` | a value of its own in **both**, such as `second_station`. With the same id the two stations keep disconnecting each other, and with the same topic their results mix in Home Assistant |
+| `UNSUB_CONTAINER`, `UNSUB_PORT` | another name and port |
+| `UNSUB_DATA_PATH`, `UNSUB_IMAGE_PATH` | folders of its own, never the first station's |
+| `UNSUB_SITE_NAME`, `UNSUB_ADMIN_PASSWORD` | its own name and password |
+| `UNSUB_REGION`, `UNSUB_LAT`, `UNSUB_LON`, `UNSUB_EBIRD_*` | where that feeder is |
+
+Set `UNSUB_FEEDERS` on the first station too, or it goes on collecting every feeder.
+
+`UNSUB_FEEDERS` takes names from the Vicohome app or camera serial numbers, with commas between them
+(`Garden feeder, Pond feeder`); capitals don't matter. If two cameras have the same name, rename one or use serial
+numbers. A feeder that has matched once stays when it is renamed in the app. A name that matches nothing collects
+nothing: Status shows how many of the names were found, and the log names the feeders left out. A new feeder is found
+at its first visit.
+
+Visits and labels a station already has stay there; they don't move to the other one. Each station loads its own
+models, so plan the memory for two. The list only decides what a station keeps: both still use the same broker, so
+don't give either one's broker login to someone who shouldn't see the other feeder.
+
 ## How it works
 
 * **Only labels a person confirms become training data.** Model suggestions never train anything by themselves.
@@ -119,6 +163,14 @@ Home Assistant Green, use Docker on another computer instead.
   or `t` then the number) and type what it shows. The visit keeps its main species (clip name, Last bird), each frame
   trains as what it shows, and the other species counts in Home Assistant's Today, the species gallery and the kids'
   page. A frame marked Empty just trains as Empty.
+* **Every bird in every frame.** Each animal the detector finds in a kept frame is named on its own, also when two share
+  a frame. A second species seen in two or more frames counts straight away, wherever a confirmed one does (Home
+  Assistant's Today, the kids' page, FeederWatch and eBird). One that is clear in a single frame is only suggested,
+  since one odd angle can look like another species. In Review both come filled in: the frames that show it are tagged,
+  or it is in **Also seen**. Check and confirm, or press the **+ species ×** chip to take it off. **Confirm all** leaves
+  these visits for a look, since frame tags become training data. Your label always wins. Only the frames kept per visit
+  are looked at, so a bird between them can still be missed. Visits recognised before this was added keep their result;
+  Review may still suggest a second species for the ones not labelled yet.
 * **Clips lose their dark start.** The camera wakes dark or washed out for about 1.5 s, so each clip is cut once, in
   place, right after download: a lossless stream copy from the first keyframe at or after `UNSUB_CLIP_SKIP_SECONDS`
   (default 2; the camera's keyframes are 2 s apart). Clips with no keyframe within 0.5 s after that, or that would
@@ -154,8 +206,24 @@ sticker for every bird found this year, and blanks for the ones on your species 
 
 **Settings, http://your-server:8095/admin (login; signed cookie, 30 days).**
 
+* **More than one feeder:** every visit says which feeder it came from, on the kids' page, Review and Gallery, and
+  each has a filter for one feeder or all, as have Patterns and the collection book; a bird's card follows the kids'
+  page's filter. Totals stay combined, with the visits per feeder beside them. The quiet-feeder check looks at each
+  feeder on its own, against its own usual visits, so a busy one can't hide an empty one; a new feeder needs up to two
+  weeks of visits before it can be called quiet. In Home Assistant each feeder is a device with its own *Last bird*,
+  *Last visit*, *Species today*, *Bird visits today*, photo and *Quiet* sensor. The station's own sensors stay as they
+  are, for all feeders together: *Last bird* and *Last visit* gain a `feeder` attribute, *Species today* a `by_feeder`
+  one, and *Feeder quiet* is on when any feeder is quiet (`quiet_feeders` names them). The eBird checklists and the
+  FeederWatch count are for all feeders together, so they fit feeders at one place, and so is the trained model. Names come from the camera bridge; give a feeder your own on Settings (it applies to old
+  visits too). With a single feeder none of this shows. A replaced camera counts as a second feeder. Cameras are
+  told apart by serial number, which the pages never show.
 * **Review** (`/admin`): keyboard driven: Enter confirm, `/` species, `e`/`s`/`u` quick labels, `1`-`6` toggle frames,
-  `j`/`k` move, `z` zoom. ↻ swaps a blurry frame. Check labels and Exclude clean up the training data.
+  `j`/`k` move, `z` zoom. More visits load as you scroll down; Confirm all leaves those out until they have been on
+  screen. ↻ swaps a blurry frame. Check labels and Exclude clean up the training data.
+  On To review, **Hide uncertain** leaves the visits to confirm together and **Only uncertain** the ones to look at
+  closely: no guess is sure enough (Settings: *Trust the model from*, *Trust LM Studio from*), there is a second
+  species to check, the trained model and LM Studio disagree, or someone marked it Wrong bird?. Confirm all only saves
+  what the filter shows.
   Disagree lists visits to review where the trained model and LM Studio name different things. Confirm all skips
   them (it would save LM Studio's answer unseen) until you confirm each one or change its card, and it warns about
   labelled cards with unsaved changes, which only Update saves.
@@ -171,7 +239,29 @@ sticker for every bird found this year, and blanks for the ones on your species 
   which beats the default in `config.py`, so `.env` is the starting value and the fallback ("↺ default", or a lost
   database); the page doesn't write to it. Passwords and server addresses are only in `.env`.
 
-Everything that changes data needs the login. Clips, frames and `/api/public/*` are public only for visits the kids' page shows; excluded and unconfirmed ones need the login. The app answers only to `UNSUB_HOST`, `UNSUB_PUBLIC_URL`'s host, localhost and `UNSUB_ALLOWED_HOSTS`. Old links redirect
+Everything that changes data needs the login, and has to come from one of the station's own pages: a change sent
+by a page on another site is refused (a proxy that doesn't pass the browser's `Host` on, as the example below
+does, needs `UNSUB_PUBLIC_URL` set to the address people use; a proxy that serves HTTPS has to send
+`X-Forwarded-Proto`, as the example does, or have `UNSUB_PUBLIC_URL` set, because a page reached over plain HTTP
+at the same host name is counted as another site). Clips, frames and `/api/public/*` are public only for visits the kids' page shows; excluded and unconfirmed ones need the login.
+**Shown without a login** (Settings, or `UNSUB_PUBLIC_FOOTAGE`) says which visits those are: *recognised* (the
+default: as soon as the station names a bird from the species list, before anyone has looked, so a clip of a
+person the model took for a bird would show too), *confirmed* (only visits you have labelled) or *login* (nothing:
+the kids' page asks for the password as well, and so do Home Assistant's links to the pictures).
+**A person at the feeder:** press **Human (h)** on Review, which labels the visit **Person** (in the species list of every station). Such a visit is never
+shown without a login in any of the three settings, is never sent to a portal (one already there is taken away at
+the next pass), and loses its clip like an Empty one (`UNSUB_EMPTY_CLIP_DAYS`). Home Assistant gets no picture of
+a visit the station itself named Person; a picture it was sent before you changed the label stays as its last bird
+photo until the next bird. The same holds when Person is one of several species in a visit or is marked on one
+frame. A person labelled "Other animal" is not covered: relabel those visits. Review marks them 🔒 private.
+The public pages and `/api/public/*` know a visit by a random id the station makes up, never by the camera
+service's own id; links made before that redirect.
+Changing `UNSUB_ADMIN_PASSWORD` logs every device out; **Log out** ends that device's session on the station, so a
+copy of its cookie stops working too. Wrong passwords are limited to 10 in 5 minutes per
+address; behind a reverse proxy every visitor has the proxy's address, so they share that limit (the app does not
+take a visitor's address from `X-Forwarded-For`). A request body over 1 MB is refused. Answers that need the
+login are marked `Cache-Control: private, no-store`; the public counts are kept for
+`UNSUB_PUBLIC_CACHE_SECONDS` (default 5, 0 = off), so a new visit can take that long to show. The app answers only to `UNSUB_HOST`, `UNSUB_PUBLIC_URL`'s host, localhost and `UNSUB_ALLOWED_HOSTS`. Old links redirect
 (`/?visit=` to `/admin?visit=`, `/gallery` to the kids' page, `/dataset` and so on to `/admin/...`).
 
 All pages are light from sunrise to sunset at `UNSUB_LAT`/`UNSUB_LON` (default Ottawa) and dark otherwise, worked out in
@@ -220,12 +310,14 @@ There are two channels. `edge` is where work lands and gets tried; `main` only e
 released) code.
 
 1. **Work goes into `edge`.** Open pull requests against `edge`. Each push there that passes the tests publishes
-   the `:edge` images, overwriting the last ones (`.github/workflows/edge.yml`). No version bump is needed.
+   the `:edge` images, the portal's too, overwriting the last ones (`.github/workflows/edge.yml`).
+   No version bump is needed.
 2. **Try it.** A Docker host that follows `:edge` (see [Published images](#published-images): `UNSUB_IMAGE` set to
    `ghcr.io/jbuck2005/unsubscribird:edge`, and the hourly pull from cron, or the two `docker compose` lines by hand)
    picks the build up. The pages show `v<version>-edge.<commit>`, so you can tell which build you are looking at.
 3. **Stage the release.** On `edge`, set the new version in both `app/wbs/__init__.py` and `addon/config.yaml`,
-   turn the top of `addon/CHANGELOG.md` into `## <version>`, and add the story to `RELEASES.md`. Then open a pull
+   turn the top of `addon/CHANGELOG.md` into `## <version>`, and add the story to `RELEASES.md`. (The portal has its
+   own: see [Releasing the portal](#releasing-the-portal).) Then open a pull
    request from `edge` into `main` and merge it. Merging publishes nothing.
    `edge` must survive that merge: a branch ruleset on `main` and `edge` with **Restrict deletions** (and **Block
    force pushes**) keeps GitHub's "Automatically delete head branches" from removing it, while topic branches are
@@ -243,14 +335,40 @@ never with a merge commit, so `edge` stays a line of single commits. A squash ke
    ```
 
    `.github/workflows/release.yml` checks that the tag matches both version files, and that no other release was
-   made the same day. It then builds and pushes `:<version>` and `:latest`, and **drafts** a GitHub Release with
-   the version's `RELEASES.md` section as its notes (the changelog section if it has none). It never publishes that
+   made the same day. It then builds and pushes `:<version>` and `:latest`, and **drafts**
+   a GitHub Release with the version's `RELEASES.md` section as its notes (the changelog section if it has none). It never publishes that
    release: read it over and press **Publish** on GitHub yourself.
 
 **One release a day.** A second `v*` tag on a day that already had a release fails the workflow before anything is
 built, and nothing is published. Re-run the workflow the next day, or delete the tag (`git push origin :v0.30.0`)
 and push it again then. The day is counted in UTC unless the repository variable `RELEASE_TZ` (Settings → Secrets
 and variables → Actions → Variables) names another time zone, such as `America/New_York`.
+
+### Releasing the portal
+
+The portal (`portal/`) has its own version, changelog, tags and releases. Its first version is 0.1.0. The channels and
+steps are the same, with these differences:
+
+| | Station | Portal |
+|---|---|---|
+| Version | `app/wbs/__init__.py` and `addon/config.yaml` | `portal/birdportal/__init__.py` |
+| Changes | `addon/CHANGELOG.md`, `RELEASES.md` | `portal/CHANGELOG.md`, `portal/RELEASES.md` |
+| Tag | `v0.32.0` | `portal-v0.1.0` |
+| Workflow | `release.yml` | `portal-release.yml` |
+| Images | `unsubscribird` | `unsubscribird-portal`, `unsubscribird-portal-web` |
+
+```sh
+git checkout main && git pull
+git tag -a portal-v0.1.0 -m portal-v0.1.0 && git push origin portal-v0.1.0
+```
+
+* **One release a day is counted for each**, so the station and the portal can both be released on one day.
+* Both share one release page. When publishing the portal's draft, leave **Set as the latest release** unticked, so that
+  "Latest" stays on the station.
+* Both share `edge` and `main`, so merging `edge` brings the station's changes to `main` too. If `addon/` changed
+  since the station's last release, release the station as well: Home Assistant reads the add-on's options from `main`,
+  and the older image doesn't know new ones. If `portal/` changed, release the portal as well: its guide downloads the
+  settings files from `main`, and they belong with the newest images.
 
 ## Roadmap
 
@@ -323,6 +441,12 @@ image, and run entirely on your computer: nothing is sent to them over the netwo
 }
 ```
 </details>
+
+## Security
+
+A review on 2026-12-22 found that un-subscribird is **not affected** by CVE-2026-145808. The flaw is in part of the
+Hugging Face Transformers library (before 5.25.0), its `transformers serve` model server, which this project never
+starts. Details, and how to report a problem privately, are in [SECURITY.md](SECURITY.md).
 
 ## Contributors
 

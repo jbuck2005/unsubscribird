@@ -65,9 +65,9 @@ def test_no_padding_with_empty_frames_when_a_bird_was_seen():
 
 def test_backfill_parses_trace_time():
     from wbs.backfill import parse
-    r = parse("0000000017938810222aBcDeFgHiJ.mp4\n")
-    assert r["trace_id"] == "0000000017938810222aBcDeFgHiJ" and r["timestamp"] == 1793881022.0
-    assert r["clip_url"] == "/local/vicohome/0000000017938810222aBcDeFgHiJ.mp4"
+    r = parse("0000000018000000002aBcDeFgHiJ.mp4\n")
+    assert r["trace_id"] == "0000000018000000002aBcDeFgHiJ" and r["timestamp"] == 1800000000.0
+    assert r["clip_url"] == "/local/vicohome/0000000018000000002aBcDeFgHiJ.mp4"
     assert parse(".part.mp4") is None and parse("notes.txt") is None
 
 

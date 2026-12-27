@@ -37,6 +37,9 @@ OPTION_ENV = {
     "ha_url": "UNSUB_HA_URL",
     "bridge_topic": "UNSUB_BRIDGE_TOPIC",
     "ha_id": "UNSUB_HA_ID",
+    "feeders": "UNSUB_FEEDERS",
+    "portal_url": "UNSUB_PORTAL_URL",
+    "portal_key": "UNSUB_PORTAL_KEY",
     "embed_threads": "UNSUB_EMBED_THREADS",
     "detect": "UNSUB_DETECT",
     "mqtt_host": "UNSUB_MQTT_HOST",
@@ -107,8 +110,8 @@ def mqtt_service(token: str) -> dict:
 
 def low_memory(meminfo: str) -> str | None:
     """A warning when the computer has less memory than the models need alongside Home Assistant, else None.
-    8 GB computers report about 7.6 GiB; a 4 GB Raspberry Pi running Home Assistant ran out at 12:39 on 2026-11-09,
-    with this app at 1.6 GB."""
+    8 GB computers report about 7.6 GiB; in testing, a 4 GB one running Home Assistant ran out with
+    this app at 1.6 GB."""
     m = re.search(r"^MemTotal:\s+(\d+) kB", meminfo, re.M)
     gib = int(m.group(1)) / 2**20 if m else None
     if gib is None or gib >= MIN_MEMORY_GIB:
@@ -135,7 +138,10 @@ def main() -> None:
         os.environ["UNSUB_HA_TOKEN"] = token     # homeassistant_api in config.yaml: read-only use, one sensor
         Path(IMAGES).mkdir(parents=True, exist_ok=True)
         os.nice(NICE)
-    os.execvp("uvicorn", ["uvicorn", "wbs.main:app", "--host", "0.0.0.0", "--port", "8095", "--proxy-headers"])
+    # --no-proxy-headers: the address a request comes from is the connection's, whatever X-Forwarded-For says.
+    # The login limit and the Home Assistant sidebar check (main.from_ingress) go by it. Uvicorn would otherwise
+    # believe that header from anything on this machine, such as a reverse proxy passing a visitor's own on.
+    os.execvp("uvicorn", ["uvicorn", "wbs.main:app", "--host", "0.0.0.0", "--port", "8095", "--no-proxy-headers"])
 
 
 if __name__ == "__main__":

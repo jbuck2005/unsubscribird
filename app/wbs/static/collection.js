@@ -5,18 +5,38 @@ const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const thisYear = new Date().getFullYear();
 let year = parseInt(new URLSearchParams(location.search).get("year"), 10) || thisYear;
+let feeder = parseInt(new URLSearchParams(location.search).get("feeder"), 10) || 0;   // 0 = every feeder
 const ADMIN = document.body.dataset.admin === "1";   // logged in: each sticker gets 🖼 to choose its picture
 const fmtDay = (ts) => new Date(ts * 1000).toLocaleDateString(undefined, { month: "long", day: "numeric" });
 
+function setUrl() {
+  const p = new URLSearchParams();
+  if (year !== thisYear) p.set("year", year);
+  if (feeder) p.set("feeder", feeder);
+  history.replaceState(null, "", location.pathname + (p.toString() ? "?" + p : ""));
+}
+
+// One chip per feeder; the API sends none for a single feeder, and then nothing shows.
+function renderFeeders(feeders) {
+  $("#feeders").innerHTML = feeders.length ? [{ id: 0, name: "All feeders" }, ...feeders].map((f) =>
+    `<button class="chip ${f.id === feeder ? "on" : ""}" data-feeder="${f.id}">${esc(f.name)}</button>`).join("") : "";
+  document.querySelectorAll("#feeders .chip").forEach((c) => c.addEventListener("click", () => {
+    feeder = +c.dataset.feeder === feeder ? 0 : +c.dataset.feeder; setUrl(); load(); }));
+}
+
 async function load() {
-  const r = await (await fetch(`${BASE}/api/public/collection?year=${year}`)).json();
+  const res = await fetch(`${BASE}/api/public/collection?year=${year}${feeder ? `&feeder=${feeder}` : ""}`);
+  if (res.status === 404 && feeder) { feeder = 0; setUrl(); return load(); }   // an old link to a feeder that's gone
+  const r = await res.json();
+  if (!r.feeders.length) feeder = 0;
+  renderFeeders(r.feeders);
   const total = r.found.length + r.to_find.length;
   $("#year-label").textContent = year;
   $("#prev-year").disabled = year <= r.first_year;
   $("#next-year").disabled = year >= thisYear;
   $("#subtitle").textContent = `${r.found.length} of ${total} birds found${year === thisYear ? " so far this year" : ` in ${year}`}`;
   const found = r.found.map((b) => `
-    <a class="sticker" href="${BASE}/?species=${encodeURIComponent(b.species)}&day=${new Date(b.first * 1000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)}">
+    <a class="sticker" href="${BASE}/?species=${encodeURIComponent(b.species)}&day=${new Date(b.first * 1000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)}${feeder ? `&feeder=${feeder}` : ""}">
       ${ADMIN ? `<button class="pick-btn" data-species="${esc(b.species)}" title="Choose this bird's picture" aria-label="Choose ${esc(b.species)}'s picture">🖼</button>` : ""}
       <img loading="lazy" src="${BASE}${esc(b.portrait)}" alt="">
       <div class="name">${esc(b.species)}</div>
@@ -73,6 +93,6 @@ if (ADMIN) {
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && picking) closePicker(); });
 }
 
-$("#prev-year").addEventListener("click", () => { year--; history.replaceState(null, "", `?year=${year}`); load(); });
-$("#next-year").addEventListener("click", () => { year++; history.replaceState(null, "", year === thisYear ? location.pathname : `?year=${year}`); load(); });
+$("#prev-year").addEventListener("click", () => { year--; setUrl(); load(); });
+$("#next-year").addEventListener("click", () => { year++; setUrl(); load(); });
 load();
