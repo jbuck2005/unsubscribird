@@ -698,6 +698,13 @@ def do_login(request: Request, password: str = Form(""), next: str = Form("/admi
 
 
 @app.get("/logout")
+def logout_link(request: Request):
+    """Old links and bookmarks: back to the home page, still logged in. Only the button (a POST from our own pages)
+    logs out, so a link or picture on another site can't."""
+    return RedirectResponse(f"{base_path(request)}/", status_code=303)
+
+
+@app.post("/logout")
 def logout(request: Request):
     base = base_path(request)
     r = RedirectResponse(f"{base}/", status_code=303)
@@ -994,7 +1001,7 @@ def api_public_picture(frame_id: int):
 
 
 @app.get("/api/public/portrait/{key}")
-def api_public_portrait(key: str, species: str = "", pick: int = 0):
+def api_public_portrait(request: Request, key: str, species: str = "", pick: int = 0):
     """A square crop of the bird from a public visit's best frame (the collection book's pictures). `pick` only
     keeps browsers from showing a cached picture after a person chooses another one."""
     v = visit_by_key(key)
@@ -1009,7 +1016,9 @@ def api_public_portrait(key: str, species: str = "", pick: int = 0):
         jpeg = None
     if not jpeg:
         raise HTTPException(404, "no picture")
-    return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
+    # Behind the login, only the browser that asked keeps it: a proxy must not hand it to others.
+    keep = "private" if settings.public_footage == "login" or private_cache(request) else "public"
+    return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": f"{keep}, max-age=86400"})
 
 
 class PortraitIn(BaseModel):

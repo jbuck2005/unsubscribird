@@ -44,7 +44,7 @@ def test_login_cookie_and_logout():
     assert c.get("/admin/model").status_code == 200 and c.get("/api/stats").status_code == 200
     evil = c.post("/login", data={"password": "hunter2-bird", "next": "//evil.example"})
     assert evil.headers["location"] == "/admin"                         # no off-site redirect
-    c.get("/logout")
+    c.post("/logout")
     c.cookies.clear()
     assert c.get("/api/stats").status_code == 401
 
@@ -62,12 +62,12 @@ def test_two_stations_on_one_computer_keep_their_own_logins(monkeypatch, tmp_pat
     assert c.get("/api/stats").status_code == 401             # it doesn't open the second...
     ok = c.post("/login", data={"password": "hunter2-bird", "next": "/admin"})
     assert ok.headers["set-cookie"].startswith(f"{second}=") and c.get("/api/stats").status_code == 200
-    out = c.get("/logout").headers.get_list("set-cookie")     # ...and logging out of the second leaves it alone
+    out = c.post("/logout").headers.get_list("set-cookie")     # ...and logging out of the second leaves it alone
     assert out and all(h.startswith(f"{second}=") for h in out)
     c = TestClient(main.app, follow_redirects=False)
     c.cookies.set("wbs_session", main.auth.make_cookie())     # this station's login from before the name changed
     assert c.get("/api/stats").status_code == 200
-    assert {h.split("=")[0] for h in c.get("/logout").headers.get_list("set-cookie")} == {second, "wbs_session"}
+    assert {h.split("=")[0] for h in c.post("/logout").headers.get_list("set-cookie")} == {second, "wbs_session"}
 
 
 def test_cookie_signature_and_expiry():

@@ -51,3 +51,19 @@ def test_collection_is_public():
     finally:
         os.environ["UNSUB_AUTH"] = "off"
         os.environ.pop("UNSUB_ADMIN_PASSWORD", None)
+
+
+def test_a_portrait_behind_the_login_is_kept_by_the_browser_only(monkeypatch):
+    """Without a login anybody may keep a public bird's portrait. When every page needs a login, a proxy must not."""
+    visit("colcache1", datetime(2024, 5, 2, 9), "Blue Jay", label=True)
+    url = f"/api/public/portrait/{pid('colcache1')}?species=Blue%20Jay"
+    assert TestClient(main.app).get(url).headers["cache-control"] == "public, max-age=86400"
+    monkeypatch.setenv("UNSUB_AUTH", "on")
+    monkeypatch.setenv("UNSUB_ADMIN_PASSWORD", "hunter2-bird")
+    c = TestClient(main.app, follow_redirects=False)
+    assert c.get(url).headers["cache-control"] == "public, max-age=86400"
+    assert c.post("/login", data={"password": "hunter2-bird"}).status_code == 303
+    assert c.get(url).headers["cache-control"] == "private, max-age=86400"      # logged in: like the other pictures
+    monkeypatch.setattr(settings, "public_footage", "login")
+    assert c.get(url).headers["cache-control"] == "private, max-age=86400"
+    assert TestClient(main.app).get(url).status_code == 401
