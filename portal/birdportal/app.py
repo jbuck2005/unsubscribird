@@ -353,7 +353,8 @@ def two_step_off(request: Request, password: Annotated[str, Form(max_length=MAX_
 # ---- the admin's page: who has a login --------------------------------------------------------------------------
 # An admin is made on the server (python -m birdportal admin "Name"), needs two-step login, and types their password
 # to open the page. Admins can't change each other here, so one stolen login can't lock out the rest.
-EMAIL = re.compile(r"[^\s@<>,;:?&\"()\[\]\\]+@[^\s@<>,;:?&\"()\[\]\\]+\.[^\s@<>,;:?&\"()\[\]\\]+")
+# The parts of the domain can't hold a dot themselves, so there is only one way to match and a long address stays quick.
+EMAIL = re.compile(r"[^\s@<>,;:?&\"()\[\]\\]+@[^\s@<>,;:?&\"()\[\]\\.]+(?:\.[^\s@<>,;:?&\"()\[\]\\.]+)+")
 
 
 def people(request: Request, status: int = 200, **more):

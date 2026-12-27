@@ -308,6 +308,18 @@ def test_an_admin_makes_an_invitation(store, boss):
     assert [r["person"] for r in store.open_invites()] == ["Wren O'Hara"]
 
 
+def test_which_email_addresses_an_invitation_takes():
+    from birdportal.app import EMAIL
+    for good in ("wren@example.net", "wren+birds@mail.example.co.uk", "w.r'en@bücher.example"):
+        assert EMAIL.fullmatch(good), good
+    for bad in ("wren", "wren@example", "@example.net", "wren@.net", "wren@example.", "wren@example..net", "a@b@example.net",
+                "wren@example.net,all@example.net", "wren@example.net?bcc=x@example.net", "wren @example.net"):
+        assert not EMAIL.fullmatch(bad), bad
+    start = time.perf_counter()
+    assert not EMAIL.fullmatch("a@" + "!." * 20000 + "@")       # quick, however long
+    assert time.perf_counter() - start < 1
+
+
 def test_an_admin_manages_the_others_but_not_admins(store, boss):
     wren = viewer(store, "Wren")
     change = lambda person, what: boss.post("/people/change", data={"person": person, "what": what}).status_code
