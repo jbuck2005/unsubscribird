@@ -289,7 +289,7 @@ const Review = {
         <button class="btn primary" data-a="confirm">${v.label ? "Update" : "Confirm"} ⏎</button>
         <button class="btn" data-a="Empty" title="Set to Empty (confirm later)">Empty (e)</button>
         <button class="btn" data-a="Squirrel">Squirrel (s)</button>
-        <button class="btn" data-a="Person" title="Set to Person (confirm later): never shown without a login or sent to a portal, and its clip is deleted like an Empty one">Human (h)</button>
+        <button class="btn" data-a="Person" title="Saved at once as Person: never shown without a login or sent to a portal, and its clip is deleted like an Empty one">Human (h)</button>
         ${v.label ? '<button class="btn" data-a="unlabel">Remove label</button>' : ""}
         ${v.triage === "filed" && !v.label ? '<button class="btn" data-a="unfile" title="Not empty, or worth a look: put it in To review">Back to review</button>' : ""}
         ${v.label && v.check ? '<button class="btn" data-a="keep" title="Your label is right (c)">Keep ✓ (c)</button>' : ""}
@@ -348,7 +348,7 @@ const Review = {
       else if (a === "keep") this.keep(v, el);
       else if (a === "unfile") this.unfile(v, el);
       else if (a === "exclude" || a === "restore") this.exclude(v, el, a === "exclude");
-      else { this.pickSpecies(v, el, a); }
+      else { this.pickSpecies(v, el, a); if (a === "Person") this.save(v, el); }   // a person is hidden at once, not at Confirm
     }));
     el.addEventListener("focus", () => this.setFocus(i, false));
     return el;
@@ -730,7 +730,7 @@ const Review = {
     else if (k === "/") { e.preventDefault(); $(".actions input", el).focus(); $(".actions input", el).select(); }
     else if (k === "e") { this.pickSpecies(v, el, "Empty"); this.setFocus(this.focus + 1); }
     else if (k === "s") { this.pickSpecies(v, el, "Squirrel"); this.setFocus(this.focus + 1); }
-    else if (k === "h") { this.pickSpecies(v, el, "Person"); this.setFocus(this.focus + 1); }
+    else if (k === "h") { this.pickSpecies(v, el, "Person"); this.save(v, el); }
     else if (k === "A") { this.confirmAll(); }
     else if (k === "c" && v.label && v.check) { this.keep(v, el); }
     else if (k === "o") { this.setTrain(v, el, !v._train); }

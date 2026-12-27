@@ -1097,3 +1097,24 @@ def test_a_visit_the_station_takes_back_leaves_the_book_at_once(store):
     assert c.get("/api/about").json()["cards"][0]["picture"] is None
     assert [c.get(f"/media/book/{n}.jpg").status_code for n in (picture, small, "c" * 32)] == [404, 404, 200]
     assert not store.picture(picture).exists() and not store.picture(small).exists()
+
+
+def test_wrong_keys_from_the_stations_address_dont_hold_the_station_up(store):
+    """Wrong keys are limited per address. The right key gets in all the same, so the station keeps sending."""
+    key = store.new_station_key()
+    at = lambda ip, k: browser(headers={"Authorization": f"Bearer {k}", "X-Real-IP": ip}).get("/api/station/hello").status_code
+    assert [at("203.0.113.7", "wrong") for _ in range(12)] == [401] * 10 + [429] * 2
+    assert store.one("SELECT COUNT(*) n FROM tries WHERE who=?", store._who("key", "203.0.113.7"))["n"] == 10
+    assert at("203.0.113.7", key) == 200 and at("203.0.113.8", key) == 200
+    assert at("203.0.113.7", "wrong") == 429 and at("203.0.113.7", "") == 429
+    assert browser(headers={"X-Real-IP": "203.0.113.7"}).get("/api/station/hello").status_code == 429
+
+
+def test_the_guard_goes_by_the_path_that_routing_uses():
+    """Not by request.url, which is put together from the Host header that the client sends."""
+    import inspect
+    from birdportal import app as portal_app
+    source = inspect.getsource(portal_app.guard)
+    assert 'request.scope["path"]' in source and "request.url." not in source
+    pinned = (Path(portal_app.__file__).parents[1] / "requirements.txt").read_text()
+    assert "\nstarlette==" in pinned

@@ -56,7 +56,7 @@ def test_login_keeps_the_prefix_and_scopes_the_cookie():
 
 
 def test_logout_clears_the_cookie_at_both_paths():
-    cookies = client().get("/logout", headers=BIRDS).headers.get_list("set-cookie")
+    cookies = client().post("/logout", headers=BIRDS).headers.get_list("set-cookie")
     assert any("Path=/birds" in c for c in cookies) and any("Path=/;" in c or c.endswith("Path=/") for c in cookies)
 
 

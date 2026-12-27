@@ -103,17 +103,18 @@ def visitor(request: Request) -> str:
 
 @app.middleware("http")
 async def guard(request: Request, call_next):
-    path = request.url.path
+    path = request.scope["path"]      # what routing uses, not an address rebuilt from the client's Host header
     host = request.headers.get("host", "").lower().removesuffix(":443")
     if host != settings.address and path != "/healthz":
         return JSONResponse({"detail": "unknown address"}, 421)
     station = path.startswith("/api/station/")
     if station:
-        if await run_in_threadpool(by_key.full, visitor(request)):
-            return JSONResponse({"detail": "too many tries"}, 429)
+        # The right key always gets in: wrong ones from the same address (a shared one, or an old key still set
+        # somewhere) must not hold the station up. The key is 32 random bytes, far too long to guess.
         kind, _, key = request.headers.get("authorization", "").partition(" ")
         if kind.lower() != "bearer" or not await run_in_threadpool(store.station_key_ok, key.strip()):
-            await run_in_threadpool(by_key.take, visitor(request))
+            if await run_in_threadpool(by_key.take, visitor(request)) is None:
+                return JSONResponse({"detail": "too many tries"}, 429)
             return JSONResponse({"detail": "wrong key"}, 401)
     elif request.method not in ("GET", "HEAD") and request.headers.get("origin") != settings.url:
         return JSONResponse({"detail": "this request came from another site"}, 403)
