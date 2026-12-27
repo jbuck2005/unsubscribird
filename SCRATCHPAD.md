@@ -5,6 +5,14 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-27: Staged 0.32.0 and the portal's 0.1.0
+
+**Changed:** `dev/release-0.32.0`. Version bump, changelog and release notes for the station, and finished notes for the first portal release. No change in behaviour.
+**Checked:** 427 tests pass. Both stations run the current edge build without errors in the log, and finding birds held steady after the transformers update. The notes list what isn't proven yet, above all finding a second species by itself: too few real visits with two species so far.
+**Next:** Merged into edge (#105). Then edge into main, then tag `v0.32.0`. Tag `portal-v0.1.0` after that. Label some visits with two species to see how often the station is right.
+
+---
+
 ## 2026-12-27: Checked every login page with password managers
 
 **Changed:** `dev/password-manager-fields`. When I change my password on the portal, password managers now know which login to update: the username was in a hidden-type field, which they pass over. The People page's password prompt has the username too, and "Password now" is "Current password". The station's login was fine as it is.
