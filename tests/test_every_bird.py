@@ -226,3 +226,89 @@ def test_add_others():
     assert got["species"] == "Uncertain" and got["guess"] == NUTHATCH and got["also"] == got["maybe"] == []
     m = {"species": "Empty", "source": "lmstudio", "confidence": .9, "guess": None}
     assert birds.add_others(m, {NUTHATCH: sure})["species"] == "Empty"
+
+
+def test_lmstudio_no_bird_blocks_an_unboxed_frame(trainer):
+    """Also for a model that knows Empty. A box, or a reply that couldn't be read, leaves the model's answer."""
+    mine, other = mixed_visit("ebveto", CHICKADEE, NUTHATCH, n_main=3, n_other=2)
+    boxed(*mine)
+    assert recognise(trainer, "ebveto")[1]["also"] == [NUTHATCH]
+    main.db.add_suggestion("ebveto", other[0], "vlm", "m", {}, "not JSON")
+    assert recognise(trainer, "ebveto")[1]["also"] == [NUTHATCH]
+    says("ebveto", other[0], None, .6)
+    assert recognise(trainer, "ebveto")[1]["also"] == []
+    boxed(other[0])
+    assert recognise(trainer, "ebveto")[1]["also"] == [NUTHATCH]
+    clear_visit("ebveto")
+
+
+# ---- a model that hasn't learned Empty (a new station) -----------------------------
+FINCH = "House Finch"
+CENTRES.setdefault(FINCH, centre(FINCH))
+
+
+@pytest.fixture
+def no_empty(tmp_path, monkeypatch):
+    """A station's first model: two Empty visits aren't enough to learn, so it calls an empty frame a finch."""
+    clear()
+    main.embed_worker.embedder = FakeEmbedder()
+    monkeypatch.setattr(main.embed_worker, "detector", object())      # the station has a detector
+    monkeypatch.setitem(CENTRES, "Empty", CENTRES[FINCH] + 0.3 * CENTRES["Empty"])      # an empty feeder looks most like one
+    for i in range(5):
+        for s in (CHICKADEE, NUTHATCH, FINCH):
+            add_visit(f"ne{s[:3]}{i}", s)
+    for i in range(2):
+        add_visit(f"neEmp{i}", "Empty")
+    t = Trainer(main.db, main.embed_worker, tmp_path)
+    t.train()
+    assert "Empty" not in t.active()[1]["classes"]
+    yield t
+    clear()
+
+
+def says(trace, frame, species, conf):
+    main.db.add_suggestion(trace, frame, "vlm", "m", {"bird_present": species is not None, "species": species,
+                                                      "confidence": conf}, "")
+
+
+def test_empty_frames_do_not_add_a_species(no_empty):
+    """One bird, then three empty frames: they neither outvote it nor become a second species."""
+    (bird,), empty = mixed_visit("nebird", CHICKADEE, "Empty", n_main=1, n_other=3)
+    boxed(bird)
+    says("nebird", bird, NUTHATCH, .7)
+    says("nebird", empty[0], None, .75)
+    says("nebird", empty[1], None, .65)                 # the third wasn't looked at
+    rec, d = recognise(no_empty, "nebird")
+    named = [r["species"] for r in main.db.q("SELECT b.species FROM frame_birds b JOIN frames f ON f.id=b.frame_id "
+                                              "WHERE f.trace_id='nebird' AND b.confidence>=0.75 ORDER BY f.id")]
+    assert named[1:] == [FINCH] * 3                     # the model does say so
+    assert (d["species"], d["source"], d["also"], d["maybe"]) == (CHICKADEE, "model", [], [])
+    assert rec.today_summary()["by_species"].get(FINCH) is None
+    assert TestClient(main.app).get("/api/visits/nebird").json()["seen"] is None
+
+
+def test_visit_without_a_box_is_not_named_by_that_model(no_empty):
+    _, frames = mixed_visit("nenone", CHICKADEE, "Empty", n_main=0, n_other=3)
+    rec, d = recognise(no_empty, "nenone")
+    assert (d["species"], d["guess"], d["also"], d["maybe"]) == ("Uncertain", None, [], [])
+    v = main.db.one("SELECT * FROM visits WHERE trace_id='nenone'")
+    assert rec.ready(v, True)                           # the model is done: the visit doesn't wait for it
+    says("nenone", frames[0], None, .9)
+    d, model, _ = rec.decide_visit("nenone")
+    assert d["species"] == "Empty" and d["source"] == "lmstudio" and model is None
+    assert no_empty.visit_probs(no_empty.active()[1], "nenone")[1] is None
+    card = TestClient(main.app).get("/api/visits/nenone").json()
+    assert card["model"]["species"] is None and not card["disagree"]
+
+
+def test_without_a_detector_that_model_still_answers(no_empty, monkeypatch):
+    monkeypatch.setattr(main.embed_worker, "detector", None)          # nothing is ever boxed
+    mixed_visit("nenodet", CHICKADEE, CHICKADEE, n_main=3, n_other=0)
+    assert recognise(no_empty, "nenodet")[1]["species"] == CHICKADEE
+
+
+def test_nothing_there():
+    no, finch = {"bird_present": 0}, {"bird_present": 1}
+    assert birds.nothing_there(FINCH, True, no, "Empty") and birds.nothing_there(FINCH, False, None, None)
+    assert birds.nothing_there(FINCH, False, finch, CHICKADEE)        # LM Studio sees a bird, but another one
+    assert not birds.nothing_there(FINCH, False, finch, FINCH) and not birds.nothing_there(FINCH, True, None, None)

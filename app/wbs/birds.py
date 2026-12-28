@@ -7,10 +7,14 @@ the trained model's name for it (frame_birds, written by train.name_each) and LM
 The same bird at a bad angle easily looks like a relative for one frame, so there are two levels (Rule):
 - seen in two frames: it counts ("also"), and names a visit whose frames together say Uncertain or Empty;
 - clear in one frame, with a detector box: only suggested in Review ("maybe"), since these are wrong too often to count.
+
+A frame where nothing was boxed may be empty. The model has to pick one of the species it learned, so one that hasn't
+learned Empty names a bird there all the same: evidence() leaves such answers out (nothing_there).
 """
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -32,23 +36,37 @@ class Rule:
 RULE = Rule()
 
 
+def nothing_there(species: str, knows_empty: bool, vlm: dict[str, Any] | None, vlm_species: str | None) -> bool:
+    """Is the model's name for a frame without any box (detector or movement) worthless? Yes when LM Studio saw no
+    animal in it, or when the model never learned Empty, unless LM Studio names the same species there."""
+    if vlm and vlm["bird_present"] is not None and vlm_species == "Empty":     # an answer, not a reply we couldn't read
+        return True
+    return not knows_empty and vlm_species != species
+
+
 def evidence(db, trace_id: str, canonical: Callable[[str | None], str | None] = lambda n: n) -> list[dict[str, Any]]:
     """One row per answer about an animal in one of the visit's frames: frame, n, by (model or vlm), species,
     confidence, boxed (the detector, not just movement, put a box on it). Clip frames only when there are any, like the
-    visit's own answer."""
+    visit's own answer. Without the model's names for frames that may well be empty (nothing_there)."""
     frames = db.q("SELECT id, kind FROM frames WHERE trace_id=? AND rejected=0", trace_id)
     use = {f["id"] for f in frames if f["kind"] == "clip"} or {f["id"] for f in frames}
-    out = [{"frame": r["frame_id"], "n": r["n"], "by": "model", "species": r["species"], "confidence": r["confidence"] or 0,
-            "boxed": r["box"] == "owlvit"}
-           for r in db.q("""SELECT b.*, CASE WHEN b.n=0 THEN d.source ELSE b.source END box
-                            FROM frame_birds b JOIN frames f ON f.id=b.frame_id
-                            LEFT JOIN detections d ON d.frame_id=b.frame_id
-                            WHERE f.trace_id=? AND b.species IS NOT NULL ORDER BY b.frame_id, b.n""", trace_id)
-           if r["frame_id"] in use]
     # The latest answer per frame.
     vlm = {r["frame_id"]: dict(r) for r in db.q("""SELECT * FROM suggestions WHERE trace_id=? AND source='vlm'
                                                    AND frame_id IS NOT NULL ORDER BY id""", trace_id)}
-    out += [{"frame": fid, "n": 0, "by": "vlm", "species": canonical(named(r)), "confidence": r["confidence"] or 0,
+    says = {fid: canonical(named(r)) for fid, r in vlm.items()}
+    knows_empty = {f"v{m['id']}": "Empty" in json.loads(m["classes"]) for m in db.q("SELECT id, classes FROM models")}
+    out = []
+    for r in db.q("""SELECT b.*, CASE WHEN b.n=0 THEN d.source ELSE b.source END box
+                     FROM frame_birds b JOIN frames f ON f.id=b.frame_id
+                     LEFT JOIN detections d ON d.frame_id=b.frame_id
+                     WHERE f.trace_id=? AND b.species IS NOT NULL ORDER BY b.frame_id, b.n""", trace_id):
+        f = r["frame_id"]
+        if f not in use or (r["box"] is None and nothing_there(r["species"], knows_empty.get(r["model"], True),
+                                                               vlm.get(f), says.get(f))):
+            continue
+        out.append({"frame": f, "n": r["n"], "by": "model", "species": r["species"], "confidence": r["confidence"] or 0,
+                    "boxed": r["box"] == "owlvit"})
+    out += [{"frame": fid, "n": 0, "by": "vlm", "species": says[fid], "confidence": r["confidence"] or 0,
              "boxed": False} for fid, r in vlm.items() if fid in use]
     return out
 

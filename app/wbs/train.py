@@ -308,8 +308,8 @@ class Trainer:
             if got is None:
                 continue
             classes, p = got
-            total += 1
-            right += int(classes[int(np.argmax(p))] == lab["species"])
+            total += 1               # no answer counts as wrong
+            right += int(p is not None and classes[int(np.argmax(p))] == lab["species"])
         return (round(right / total, 3) if total else None), total
 
     def auto_retrain(self, min_new: int, tolerance: float = 0.02) -> dict[str, Any]:
@@ -384,12 +384,24 @@ class Trainer:
             self._cache = (row["id"], joblib.load(row["path"]))
         return row, self._cache[1]
 
-    def visit_probs(self, bundle, trace_id: str) -> tuple[list[str], np.ndarray] | None:
-        """The visit as a whole: the mean over its frames."""
+    def visit_probs(self, bundle, trace_id: str) -> tuple[list[str], np.ndarray | None] | None:
+        """The visit as a whole (see whole_visit), or None when it has no frames to look at."""
         got = self.frame_probs(bundle, trace_id)
         if got is None:
             return None
-        return bundle["classes"], calibrate(got[1].mean(axis=0), bundle.get("temperature", 1.0))
+        return bundle["classes"], self.whole_visit(bundle, *got[:2])
+
+    def whole_visit(self, bundle, frame_ids: list[int], probs: np.ndarray) -> np.ndarray | None:
+        """The mean over the visit's frames. A model that hasn't learned Empty has to name a species in an empty frame
+        too, and a few of those outvote the bird. So for such a model only frames with a box (detector or movement)
+        count, and with none it has no answer (None). With the detector off there are no boxes: every frame counts."""
+        if "Empty" not in bundle["classes"] and self.worker.detector is not None:
+            boxed = {r["frame_id"] for r in self.db.q(f"""SELECT frame_id FROM detections
+                                                         WHERE frame_id IN ({','.join('?' * len(frame_ids))})""", *frame_ids)}
+            probs = probs[[f in boxed for f in frame_ids]]
+            if not len(probs):
+                return None
+        return calibrate(probs.mean(axis=0), bundle.get("temperature", 1.0))
 
     def frame_probs(self, bundle, trace_id: str) -> tuple[list[int], np.ndarray, np.ndarray] | None:
         """(frame ids, uncalibrated probabilities per frame, the frames' whole-picture features)."""
@@ -428,12 +440,16 @@ class Trainer:
         if got is None:
             return None
         self.name_each(bundle, f"v{row['id']}", *got)
-        classes, p = bundle["classes"], calibrate(got[1].mean(axis=0), bundle.get("temperature", 1.0))
+        classes, p = bundle["classes"], self.whole_visit(bundle, *got[:2])
         non_bird = {r[0] for r in self.worker.species_rows() if r[2] == "other"}
-        top = int(np.argmax(p))
-        result = {"bird_present": classes[top] not in non_bird, "species": classes[top],
-                  "confidence": round(float(p[top]), 3),
-                  "notes": f"model v{row['id']}: " + ", ".join(f"{classes[i]} {p[i]:.0%}" for i in np.argsort(-p)[:3])}
+        if p is None:      # saved as an answer without a species: the visit doesn't wait for the model any longer
+            result = {"bird_present": None, "species": None, "confidence": None,
+                      "notes": f"model v{row['id']}: nothing was boxed, and it hasn't learned Empty yet"}
+        else:
+            top = int(np.argmax(p))
+            result = {"bird_present": classes[top] not in non_bird, "species": classes[top],
+                      "confidence": round(float(p[top]), 3),
+                      "notes": f"model v{row['id']}: " + ", ".join(f"{classes[i]} {p[i]:.0%}" for i in np.argsort(-p)[:3])}
         with self.db.tx() as c:
             c.execute("DELETE FROM suggestions WHERE trace_id=? AND source='model'", (trace_id,))
         self.db.add_suggestion(trace_id, None, "model", f"v{row['id']}", result, "")

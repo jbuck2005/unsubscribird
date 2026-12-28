@@ -5,6 +5,11 @@
 * Visits that reach the camera's cloud hours late are collected too, also when ten newer ones came first (needs
   ha-vicohome-bridge 0.5.1). They get their clip: a visit without one now waits half an hour from when it arrived,
   not from when it happened.
+* **Empty frames are no longer named after a bird.** A new station's model has to pick one of its birds until three
+  Empty visits are confirmed, so it named empty frames too: they got a red tag in Review, added a second species, or
+  outvoted the real bird. Until then only frames with a box count, and a visit without any is left to LM Studio or shown
+  as Uncertain. For every model, an unboxed frame LM Studio calls empty no longer adds a species.
+* Review: LM Studio's notes no longer look struck through, and the buttons on a frame stay on the picture.
 
 ## 0.32.0
 

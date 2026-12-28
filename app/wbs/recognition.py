@@ -253,7 +253,8 @@ class Recognizer:
         for r in vlm_rows:
             r["species"] = self.canonical(r["species"])
         vlm = consensus(vlm_rows)
-        m = {"species": model["species"], "confidence": model["confidence"], "model": model["model"]} if model else None
+        m = {"species": model["species"], "confidence": model["confidence"], "model": model["model"]} \
+            if model and model["species"] else None      # no species: the model had no answer (train.whole_visit)
         return m, vlm
 
     def ready(self, v, has_model: bool) -> bool:
