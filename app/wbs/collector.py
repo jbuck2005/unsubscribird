@@ -34,7 +34,7 @@ MAX_CLIP_ATTEMPTS = len(CLIP_RETRY_AT_S)
 RECHECK_EVERY_S = 300        # check recent clips again this often...
 RECHECK_WINDOW_S = 45 * 60   # ...for visits up to this old (the bridge re-saves for 30 minutes)...
 RECHECK_MIN_AGE_S = 120      # ...once the first download had time to happen
-NO_CLIP_GRACE_S = 30 * 60
+NO_CLIP_GRACE_S = 30 * 60    # a visit without a clip waits this long for one, counted from its arrival here
 # A bird that sits still barely changes the clip, so a quiet clip's best frame goes to OWL-ViT first. On real
 # feeder clips it found the bird in every quiet clip that had one (0.36-0.76) and nothing in the empty ones.
 STILL_BIRD_SCORE = 0.3
@@ -229,10 +229,12 @@ class Collector:
     def on_today(self, serial: str, today: dict[str, Any]) -> None:
         if not feeders.accept(self.db, self.wanted, serial):
             return      # not this station's, or its name isn't known yet: the bridge sends this list again
-        for r in today.get("recent") or []:
-            rec = record_from_recent(serial, r)
-            if rec and self.db.upsert_visit(rec):
-                LOG.info("Visit %s picked up from the recent list", rec["trace_id"])
+        # "late" (ha-vicohome-bridge 0.5.1) has visits that turned up too late for the newest ten in "recent".
+        for name in ("recent", "late"):
+            for r in today.get(name) or []:
+                rec = record_from_recent(serial, r)
+                if rec and self.db.upsert_visit(rec):
+                    LOG.info("Visit %s picked up from the %s list", rec["trace_id"], name)
 
     def _attach_snapshot(self, serial: str, trace_id: str) -> None:
         img = self.latest_image.get(serial)
@@ -372,7 +374,7 @@ class Collector:
             if v["clip_url"]:
                 if clip_due(v, now):
                     self.fetch_clip(v)
-            elif now - v["ts"] > NO_CLIP_GRACE_S:
+            elif now - v["created"] > NO_CLIP_GRACE_S:
                 # No clip ever appeared: keep the visit with just its snapshot.
                 self.db.set_visit(v["trace_id"], status="frames" if v["snapshot"] else "failed",
                                   error=None if v["snapshot"] else "no clip and no snapshot")

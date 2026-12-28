@@ -247,6 +247,22 @@ def test_a_failed_clip_waits_for_its_next_try_then_gives_up_after_the_last():
     assert stored("haoffline1")["status"] == "failed"   # no snapshot either
 
 
+def test_a_visit_that_arrives_hours_late_still_waits_for_its_clip():
+    """The bridge passes a late visit on before its clip is made; the visit must not be given up on in between."""
+    c = collector_with(FakeResponse(502))
+    when = datetime.fromtimestamp(time.time() - 6 * 3600).astimezone().isoformat()
+    late = {"trace_id": "latevisit1", "time": when, "bird": "Blue Jay"}
+    c.on_today("cam", {"recent": [], "late": [late]})
+    c.process_pending()
+    assert stored("latevisit1")["status"] == "new"
+    c.on_today("cam", {"recent": [], "late": [{**late, "clip_url": "/local/vicohome/latevisit1.mp4"}]})
+    c.process_pending()
+    assert any(url.endswith("/latevisit1.mp4") for url, _ in c.http.calls)
+    main.db.set_visit("latevisit1", clip_url=None, attempts=0, created=time.time() - col.NO_CLIP_GRACE_S - 1)
+    c.process_pending()
+    assert stored("latevisit1")["status"] == "failed"   # no clip after half an hour here
+
+
 # ---- after logging in, only paths on this site ------------------------------------
 @pytest.mark.parametrize("target", ["//evil.example/x", "/\\evil.example/x", "/\\/evil.example", "https://evil.example",
                                     "/admin\r\nSet-Cookie: x=1", "admin"])
