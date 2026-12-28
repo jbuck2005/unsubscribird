@@ -5,6 +5,12 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-28: Short bird visits called Empty
+
+**Changed:** `dev/short-visit-not-empty`. Three empty frames outvote a bird that was there for one, and when LM Studio named another bird in that frame the visit became Empty. If the detector boxed an animal and the model is sure of it, the visit is now Uncertain with that animal as the guess.
+**Checked:** 442 tests pass, with made-up visits. Not on a station yet.
+**Next:** Merged into edge (#118). Then watch the new station's short visits in To review.
+
 ## 2026-12-28: Empty frames named after a bird
 
 **Changed:** `dev/empty-frame-labels`. A new station's model hadn't learned Empty yet, so it named empty frames after a bird, which added a second species and could outvote the real one. Such a model now only counts for frames with a box, and LM Studio's "no bird" blocks a name in an unboxed frame. Also fixed on Review: notes that looked struck through, and buttons on top of them.
