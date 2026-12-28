@@ -5,6 +5,14 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-28: Visits that reach the cloud late
+
+**Changed:** `dev/late-visits`. The station reads the bridge's new `late` list, and a late visit waits half an hour for its clip from when it arrived instead of from when it happened.
+**Checked:** 435 tests pass, with made-up visits. Not on the station yet.
+**Next:** PR into edge together with the bridge's 0.5.1-dev.2, then watch for a real late visit.
+
+---
+
 ## 2026-12-27: Five small hardening changes
 
 **Changed:** `dev/audit-lows`. On the station, Human (h) on Review saves at once, Log out is a button, and a portrait fetched with a login is kept by the browser only. On the portal, the station's right key always gets in, the sign-in check uses the routed path, and starlette is pinned.
