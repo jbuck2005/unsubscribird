@@ -241,7 +241,8 @@ class Recognizer:
         row = self.db.one("SELECT classes FROM models WHERE active=1")
         classes = json.loads(row["classes"]) if row else None
         d = decide(model, vlm, self.s.ha_model_confidence, self.s.ha_vlm_confidence, classes)
-        return birds.add_others(d, birds.species_seen(birds.evidence(self.db, trace_id, self.canonical), classes)), model, vlm
+        rows = birds.evidence(self.db, trace_id, self.canonical)
+        return birds.add_others(d, birds.species_seen(rows, classes), birds.clear_animal(rows)), model, vlm
 
     def inputs(self, trace_id: str) -> tuple[dict | None, dict | None]:
         model = self.db.one("SELECT * FROM suggestions WHERE trace_id=? AND source='model' ORDER BY id DESC",

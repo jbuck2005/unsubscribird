@@ -108,10 +108,20 @@ def split(rows: list[dict[str, Any]], species: list[str], main: str, rule: Rule 
             "also": [s for s in species if s != main]}
 
 
-def add_others(d: dict[str, Any], seen: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def clear_animal(rows: list[dict[str, Any]], rule: Rule = RULE) -> tuple[str, float] | None:
+    """The animal the model is surest of, where the detector boxed one: (species, confidence), or None. Also when LM
+    Studio names another species there: which one it is may be in doubt, that something was there is not."""
+    sure = [(r["confidence"], r["species"]) for r in rows if r["by"] == "model" and r["boxed"]
+            and r["species"] not in NEVER and r["confidence"] >= rule.one]
+    return max(sure)[::-1] if sure else None
+
+
+def add_others(d: dict[str, Any], seen: dict[str, dict[str, Any]],
+               clear: tuple[str, float] | None = None) -> dict[str, Any]:
     """The visit's decision with "also" (other species that count) and "maybe" (others to suggest in Review).
     Frames that show different things average out to Uncertain, or to Empty when the bird was only there briefly: then
-    the species seen best names the visit, or is its guess when it was clear in one frame only."""
+    the species seen best names the visit, or is its guess when it was clear in one frame only. A visit with a clear
+    animal (clear_animal) is never the model's Empty: three empty frames outvote a bird that was there for one."""
     if seen and (d["source"] == "uncertain" or (d["species"] == "Empty" and d["source"] == "model")):
         lead = max(sorted(seen), key=lambda s: (seen[s]["sure"], seen[s]["frames"], seen[s]["confidence"]))
         conf = round(seen[lead]["confidence"], 3)
@@ -119,6 +129,8 @@ def add_others(d: dict[str, Any], seen: dict[str, dict[str, Any]]) -> dict[str, 
             d = {"species": lead, "source": "model", "confidence": conf, "guess": None}
         else:
             d = {"species": "Uncertain", "source": "uncertain", "confidence": conf, "guess": lead}
+    if clear and d["species"] == "Empty" and d["source"] == "model":
+        d = {"species": "Uncertain", "source": "uncertain", "confidence": round(clear[1], 3), "guess": clear[0]}
     main = d["guess"] if d["source"] == "uncertain" else d["species"]
     others = sorted(s for s in seen if s != main) if main and main != "Empty" else []
     count = [s for s in others if seen[s]["sure"] and d["source"] != "uncertain"]
