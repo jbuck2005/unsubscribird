@@ -5,6 +5,12 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-28: Empty frames named after a bird
+
+**Changed:** `dev/empty-frame-labels`. A new station's model hadn't learned Empty yet, so it named empty frames after a bird, which added a second species and could outvote the real one. Such a model now only counts for frames with a box, and LM Studio's "no bird" blocks a name in an unboxed frame. Also fixed on Review: notes that looked struck through, and buttons on top of them.
+**Checked:** 440 tests pass, and Review in Chromium with made-up visits. Not on a station yet.
+**Next:** Merged into edge (#117). Then retrain the new station's model so it learns Empty, and watch a few real visits.
+
 ## 2026-12-28: Visits that reach the cloud late
 
 **Changed:** `dev/late-visits`. The station reads the bridge's new `late` list, and a late visit waits half an hour for its clip from when it arrived instead of from when it happened.
