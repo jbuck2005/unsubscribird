@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+* Visits that reach the camera's cloud hours late are collected too, also when ten newer ones came first (needs
+  ha-vicohome-bridge 0.5.1). They get their clip: a visit without one now waits half an hour from when it arrived,
+  not from when it happened.
+
 ## 0.32.0
 
 **When you update**

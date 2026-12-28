@@ -57,8 +57,8 @@ The country code sent in requests follows the host (`US` or `EU`).
   - `subcategoryInfoList[]`: in the entry with `objectType: "bird"`, `objectName` is the bird, `birdStdName` its
     Latin name, and `confidence` either 0 to 1 or 0 to 100.
 - **Visits arrive late.** The cloud sometimes lists a visit minutes after it happened, so each poll's window
-  overlaps the previous one by 30 minutes (at most 24 hours back), and duplicates are dropped by trace id. Visits
-  typically reach the bridge 20 to 65 seconds after they happen.
+  overlaps the previous one by 30 minutes, every 15 minutes one goes back 24 hours, and duplicates are dropped by
+  trace id. Visits typically reach the bridge 20 to 65 seconds after they happen.
 - **Media**: URLs on `vicohome.io` or `vicoo.tech` take the token; signed image and segment URLs need no auth and
   expire.
 - **Other calls** used by the microSD-card path: `/device/getWebrtcTicket` (the signalling ticket; the request
