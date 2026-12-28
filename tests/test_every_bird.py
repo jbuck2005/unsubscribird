@@ -56,6 +56,11 @@ def recognise(trainer, trace):
     return rec, d
 
 
+def says(trace, frame, species, conf):
+    main.db.add_suggestion(trace, frame, "vlm", "m", {"bird_present": species is not None, "species": species,
+                                                      "confidence": conf}, "")
+
+
 def add_other(frame_id, species, n=1):
     """Another animal in a frame, as embed_frame stores it."""
     with main.db.tx() as c:
@@ -242,6 +247,38 @@ def test_lmstudio_no_bird_blocks_an_unboxed_frame(trainer):
     clear_visit("ebveto")
 
 
+def test_short_visit_is_not_empty_when_lmstudio_names_another_bird(trainer):
+    """One clear bird, then three empty frames that outvote it."""
+    (bird,), _ = mixed_visit("ebshort", CHICKADEE, "Empty", n_main=1, n_other=3)
+    says("ebshort", bird, NUTHATCH, .92)
+    trainer.predict_visit("ebshort")
+    with main.db.tx() as c:
+        c.execute("UPDATE frame_birds SET confidence=1 WHERE frame_id=?", (bird,))
+    rec = Recognizer(settings, main.db, Sink(), canonical=lambda n: n)
+    d, model, _ = rec.decide_visit("ebshort")
+    assert model["species"] == d["species"] == "Empty"          # nothing boxed: could be anything
+    boxed(bird)
+    d = rec.recognize(main.db.one("SELECT * FROM visits WHERE trace_id='ebshort'"))
+    assert (d["species"], d["guess"], d["also"], d["maybe"]) == ("Uncertain", CHICKADEE, [], [])
+    assert rec.today_summary()["by_species"] == {}              # asked, not counted
+    assert TestClient(main.app).get("/api/visits/ebshort").json()["best"]["species"] == CHICKADEE
+    with main.db.tx() as c:
+        c.execute("UPDATE frame_birds SET confidence=0.9 WHERE frame_id=?", (bird,))
+    assert rec.decide_visit("ebshort")[0]["species"] == "Empty"       # not sure enough
+    clear_visit("ebshort")
+
+
+def test_clear_animal():
+    R = birds.RULE
+    assert birds.clear_animal([row(1, CHICKADEE, R.one), row(2, JAY, 1), row(3, "Empty", 1)]) == (JAY, 1)
+    assert birds.clear_animal([row(1, JAY, R.one - .01), row(2, JAY, 1, boxed=False), row(3, JAY, 1, by="vlm"),
+                               row(4, "Unknown bird", 1)]) is None
+    e = {"species": "Empty", "source": "model", "confidence": .9, "guess": None}
+    assert birds.add_others(e, {}, (JAY, 1))["guess"] == JAY
+    for d in ({**e, "source": "lmstudio"}, {**e, "species": CHICKADEE}):      # only the model's Empty is an average
+        assert birds.add_others(d, {}, (JAY, 1))["species"] == d["species"]
+
+
 # ---- a model that hasn't learned Empty (a new station) -----------------------------
 FINCH = "House Finch"
 CENTRES.setdefault(FINCH, centre(FINCH))
@@ -264,11 +301,6 @@ def no_empty(tmp_path, monkeypatch):
     assert "Empty" not in t.active()[1]["classes"]
     yield t
     clear()
-
-
-def says(trace, frame, species, conf):
-    main.db.add_suggestion(trace, frame, "vlm", "m", {"bird_present": species is not None, "species": species,
-                                                      "confidence": conf}, "")
 
 
 def test_empty_frames_do_not_add_a_species(no_empty):
