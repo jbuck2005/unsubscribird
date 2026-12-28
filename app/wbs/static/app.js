@@ -219,16 +219,16 @@ const Review = {
       // LM Studio's guess for this frame, never the label: say so, so it isn't mistaken for what the frame counts as.
       const cap = s ? "LM Studio: " + (s.bird_present ? `${esc(s.species || "bird?")} ${s.confidence != null ? Math.round(s.confidence * 100) + "%" : ""}`
         : esc(s.other_animal || "no bird")) : (f.kind === "snapshot" ? "snapshot" : "LM Studio: not checked");
-      const why = s?.notes ? `<br><span class="why">${esc(s.notes)}</span>` : "";
+      const why = s?.notes ? `<br><span class="note">${esc(s.notes)}</span>` : "";
       return `<div class="frame ${v._frames.has(f.id) ? "in" : ""}" data-f="${f.id}">
           <div class="imgwrap"><img loading="lazy" src="${BASE}/img/${esc(f.thumb || f.path)}" data-full="${BASE}/img/${esc(f.path)}" alt="">
           ${f.x1 != null ? `<span class="det ${f.det_source}" title="${f.det_source === "owlvit" ? `detector: ${esc(f.det_label)} ${Math.round(f.det_score * 100)}%` : "moving region"}"
-            style="left:${f.x1 * 100}%;top:${f.y1 * 100}%;width:${(f.x2 - f.x1) * 100}%;height:${(f.y2 - f.y1) * 100}%"></span>` : ""}</div>
-          <span class="tick">${v._frames.has(f.id) ? "✓" : "✕"}</span><span class="num">${n + 1}${f.t != null ? " · " + f.t + "s" : ""}</span>
+            style="left:${f.x1 * 100}%;top:${f.y1 * 100}%;width:${(f.x2 - f.x1) * 100}%;height:${(f.y2 - f.y1) * 100}%"></span>` : ""}
           ${v.clip ? `<span class="fnav"><button class="step" data-step="-1" title="1 s earlier in the clip (Shift+click: 0.2 s)" aria-label="1 second earlier">◀</button>` +
             `<button class="regrab" title="Blurry? Grab a different frame from the clip (Shift+${n + 1})">↻</button>` +
             `<button class="step" data-step="1" title="1 s later in the clip (Shift+click: 0.2 s)" aria-label="1 second later">▶</button></span>` : ""}
-          <button class="tagbtn" title="This frame shows a different species (Alt+${n + 1}, or t then ${n + 1})">🏷</button>
+          <button class="tagbtn" title="This frame shows a different species (Alt+${n + 1}, or t then ${n + 1})">🏷</button></div>
+          <span class="tick">${v._frames.has(f.id) ? "✓" : "✕"}</span><span class="num">${n + 1}${f.t != null ? " · " + f.t + "s" : ""}</span>
           <span class="ftag" ${v._fs.has(f.id) ? "" : "hidden"}>${esc(v._fs.get(f.id) || "")}</span>
           <div class="cap">${cap}${why}</div></div>`;
     }).join("");

@@ -101,8 +101,9 @@ table.cm .cm-cell:hover, table.cm .cm-cell:focus-visible, table.cm .cm-cell.on {
 .frame:not(.in) .tick { background: rgba(0,0,0,.55); }
 .frame .num { position: absolute; top: 6px; right: 6px; background: rgba(0,0,0,.55); color: #fff; border-radius: 4px;
   font-size: 12px; padding: 0 6px; }
-/* ◀ ↻ ▶ on a frame: one second back, a sharper frame, one second forward. */
-.frame .fnav { position: absolute; bottom: calc(2.6em + 18px); right: 6px; display: flex; gap: 4px; }
+/* ◀ ↻ ▶ on a frame: one second back, a sharper frame, one second forward. On the picture (.imgwrap), so a long
+   LM Studio note under it is never covered. */
+.frame .fnav { position: absolute; bottom: 6px; right: 6px; display: flex; gap: 4px; }
 .frame .regrab, .frame .step { width: 30px; height: 30px; border-radius: 999px; padding: 0;
   border: 0; background: rgba(0,0,0,.6); color: #fff; font-size: 16px; cursor: pointer; }
 .frame .step { font-size: 12px; }
@@ -115,7 +116,7 @@ table.cm .cm-cell:hover, table.cm .cm-cell:focus-visible, table.cm .cm-cell.on {
 .picker .pbtns .btn { min-width: 44px; min-height: 40px; }
 .picker .ptime { min-width: 5.5em; text-align: center; font-variant-numeric: tabular-nums; }
 .frame.busy { opacity: .5; pointer-events: none; }
-.frame .tagbtn { position: absolute; bottom: calc(2.6em + 18px); left: 6px; width: 30px; height: 30px; border-radius: 999px;
+.frame .tagbtn { position: absolute; bottom: 6px; left: 6px; width: 30px; height: 30px; border-radius: 999px;
   border: 0; background: rgba(0,0,0,.55); color: #fff; cursor: pointer; font-size: 14px; line-height: 30px; padding: 0; }
 .frame .tagbtn:hover, .frame .tagbtn:focus-visible { background: var(--cta); color: var(--on-cta); }
 .frame .ftag { position: absolute; top: 34px; left: 6px; max-width: calc(100% - 12px); background: var(--warn); color: var(--bg);
@@ -129,7 +130,7 @@ table.cm .cm-cell:hover, table.cm .cm-cell:focus-visible, table.cm .cm-cell.on {
 .frame .det.motion { border-style: dashed; border-color: #8ad4ff; }
 .frame .cap { font-size: 12.5px; padding: 5px 8px; color: var(--text); background: var(--panel);
   border-top: 1px solid var(--line); min-height: 2.6em; }
-.frame .cap .why { color: var(--muted); }
+.frame .cap .note { color: var(--muted); }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
 .actions input { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line);
   background: var(--bg); color: var(--text); min-width: 240px; }
@@ -248,8 +249,7 @@ pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8p
   .vhead .clip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .frames { order: 1; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }   /* a whole visit in one screen */
   .frame .cap { font-size: 11.5px; padding: 3px 6px; min-height: 0; }
-  .frame .cap .why { display: none; }
-  .frame .fnav, .frame .tagbtn { bottom: auto; top: calc(50% - 15px); }
+  .frame .cap .note { display: none; }
   .picker { order: 1; }
   .picker .pickthis { flex: 1 0 100%; }
   .frame .ftag { top: 32px; }
