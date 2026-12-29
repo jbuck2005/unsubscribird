@@ -86,14 +86,14 @@ def test_nameless():
     assert nameless({**d, "species": "Uncertain", "source": "uncertain", "guess": "Blue Jay"})["guess"] is None
 
 
-def visit(trace, species="Blue Jay", covered=1):
+def visit(trace, species="Blue Jay", covered=1, conf=0.95):
     db = main.db
     db.upsert_visit({"trace_id": trace, "serial": "lenscam", "camera_name": "Cam", "timestamp": time.time() - 60})
     db.set_visit(trace, status="prelabelled", clip=f"{trace}/clip.mp4", lens=covered)
     (settings.image_dir / trace).mkdir(parents=True, exist_ok=True)
     (settings.image_dir / trace / "f.jpg").write_bytes(JPEG)
     f = db.add_frame(trace, "clip", f"{trace}/f.jpg", f"{trace}/f_thumb.jpg", 1.0, 0.5, 640, 360)
-    db.add_suggestion(trace, f, "vlm", "m", {"bird_present": species != "Empty", "species": species, "confidence": 0.95}, "")
+    db.add_suggestion(trace, f, "vlm", "m", {"bird_present": species != "Empty", "species": species, "confidence": conf}, "")
     Recognizer(settings, db, Sink(), canonical=lambda n: n).recognize(db.one("SELECT * FROM visits WHERE trace_id=?", trace))
     return db.one("SELECT * FROM visits WHERE trace_id=?", trace), f
 
@@ -123,6 +123,29 @@ def test_a_covered_visit_shows_without_a_name(tidy):
     assert r.status_code == 200, r.text
     mine = next(x for x in c.get("/api/public/day").json()["visits"] if x["id"] == v["pid"])
     assert mine["species"] == "Blue Jay" and not mine["lens"]
+
+
+def test_the_clip_name_has_no_guess_when_the_lens_was_covered(tidy):
+    c = TestClient(main.app)
+
+    def name(trace):
+        (settings.image_dir / trace / "clip.mp4").write_bytes(b"x")
+        v = c.get(f"/api/visits/{trace}").json()
+        r = c.get(v["clip_href"])
+        assert r.status_code == 200 and v["clip_name"] in r.headers["content-disposition"]
+        return v["clip_name"].split("_", 2)[2]
+    v, f = visit("lensunsure", conf=0.4)
+    assert v["rec_species"] == "Uncertain" and name("lensunsure") == "unidentified.mp4"
+    visit("lensbird")
+    assert name("lensbird") == "unknown-bird.mp4"
+    visit("lensempty2", "Empty")
+    assert name("lensempty2") == "empty.mp4"
+    visit("lensoff", covered=0, conf=0.4)
+    assert name("lensoff") == "blue-jay.mp4"                      # a clear lens keeps the best guess
+    main.db.set_visit("lensunsure", rec_species=None, rec_source=None)
+    assert name("lensunsure") == "unidentified.mp4"               # not recognised yet
+    c.post("/api/visits/lensunsure/label", json={"species": "Blue Jay", "frame_ids": [f], "train": False})
+    assert name("lensunsure") == "blue-jay.mp4"                   # a person's name counts
 
 
 def test_an_update_learns_from_the_clips_already_here(monkeypatch, tmp_path):
