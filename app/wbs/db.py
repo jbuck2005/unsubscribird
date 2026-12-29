@@ -96,6 +96,12 @@ CREATE TABLE IF NOT EXISTS weather (
     ts REAL PRIMARY KEY, temp REAL NOT NULL, unit TEXT
 );
 
+-- Each camera's usual view as 80 numbers for edges and 80 for brightness (JSON), to notice a covered lens (lens.py).
+CREATE TABLE IF NOT EXISTS lens_views (
+    serial TEXT PRIMARY KEY, n INTEGER NOT NULL,
+    edges TEXT NOT NULL, light TEXT NOT NULL, covered_since REAL
+);
+
 CREATE TABLE IF NOT EXISTS species (
     name TEXT PRIMARY KEY,
     scientific TEXT, kind TEXT NOT NULL,      -- bird | other
@@ -173,7 +179,8 @@ class DB:
                              ("flagged", "REAL"), ("flag_note", "TEXT"),   # 0.29: "Wrong bird?" on the home page
                              ("clip_bytes", "INTEGER"),   # 0.29: size of the clip as downloaded, before the cut
                              # 0.31: sure Empty visits kept out of To review (triage.py): filed, sample or kept
-                             ("triage", "TEXT"), ("triaged", "REAL")):
+                             ("triage", "TEXT"), ("triaged", "REAL"),
+                             ("lens", "INTEGER")):    # 1: snow or ice on the lens, 0: clear, NULL: can't tell (lens.py)
                 if col not in vcols:  # 0.5: live recognition result published to Home Assistant
                     c.execute(f"ALTER TABLE visits ADD COLUMN {col} {typ}")
             feeders.backfill(c)

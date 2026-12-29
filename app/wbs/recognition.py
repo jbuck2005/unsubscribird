@@ -6,6 +6,7 @@ Decision per visit (thresholds in config):
   3. otherwise "Uncertain" (best guess kept as an attribute); such visits go to the top of the review queue.
 A second species in the visit comes from the frames one by one (birds.py), as does the answer when the frames
 together are Uncertain or Empty only because they show different things.
+A visit whose lens was covered (lens.py) gets no species: a named bird becomes "Unknown bird", source "lens".
 A visit is decided once the model has seen it AND LM Studio has (or `ha_wait_vlm_s` passed without it), or at once
 when the model is at least `ha_model_instant` sure. A later LM Studio answer re-decides it (see refresh).
 """
@@ -25,7 +26,7 @@ from . import birds, feeders
 from .config import Settings
 from .db import ALSO, DB
 from .prelabel import consensus
-from .species import NON_BIRD
+from .species import NON_BIRD, PRIVATE
 
 LOG = logging.getLogger("unsub.recognition")
 NON_BIRD_NAMES = {n for n, _, _ in NON_BIRD}
@@ -77,6 +78,17 @@ def decide(model: dict | None, vlm: dict | None, model_min: float, vlm_min: floa
     best = max(candidates, key=lambda c: c.get("confidence") or 0) if candidates else None
     return {"species": UNCERTAIN, "source": "uncertain", "confidence": (best or {}).get("confidence"),
             "guess": (best or {}).get("species")}
+
+
+def nameless(d: dict[str, Any]) -> dict[str, Any]:
+    """The decision for a visit seen through a covered lens: that something was there still counts, which species it was
+    does not. Empty stays Empty, and Person stays Person so that the visit stays private."""
+    if d["species"] in ("Empty", PRIVATE):
+        return d
+    out = {**d, "confidence": None, "guess": None, "also": [], "maybe": []}
+    if event_type(d["species"]) == "bird":
+        return {**out, "species": "Unknown bird", "source": "lens"}
+    return {**out, "species": UNCERTAIN, "source": "uncertain"}
 
 
 class Recognizer:
@@ -234,7 +246,7 @@ class Recognizer:
         if label:   # a person confirmed it: that wins
             return {"species": label["species"], "source": "confirmed", "confidence": 1.0, "guess": None,
                     "also": json.loads(label["also"] or "[]"), "maybe": []}, model, vlm
-        v = self.db.one("SELECT quiet FROM visits WHERE trace_id=?", trace_id)
+        v = self.db.one("SELECT quiet, lens FROM visits WHERE trace_id=?", trace_id)
         if v and v["quiet"]:   # nothing moved in the clip
             return {"species": "Empty", "source": "motion", "confidence": 0.9, "guess": None, "also": [],
                     "maybe": []}, model, vlm
@@ -242,7 +254,8 @@ class Recognizer:
         classes = json.loads(row["classes"]) if row else None
         d = decide(model, vlm, self.s.ha_model_confidence, self.s.ha_vlm_confidence, classes)
         rows = birds.evidence(self.db, trace_id, self.canonical)
-        return birds.add_others(d, birds.species_seen(rows, classes), birds.clear_animal(rows)), model, vlm
+        d = birds.add_others(d, birds.species_seen(rows, classes), birds.clear_animal(rows))
+        return (nameless(d) if v and v["lens"] else d), model, vlm
 
     def inputs(self, trace_id: str) -> tuple[dict | None, dict | None]:
         model = self.db.one("SELECT * FROM suggestions WHERE trace_id=? AND source='model' ORDER BY id DESC",
@@ -362,6 +375,7 @@ class Recognizer:
                 "time": v["time"] or datetime.fromtimestamp(v["ts"]).astimezone().isoformat(),
                 "trace_id": v["trace_id"], "review_url": f"{self.s.public_url}/admin?visit={v['trace_id']}",
                 "model": model, "lmstudio": vlm and {k: vlm[k] for k in ("species", "confidence")},
+                "lens_covered": bool(v["lens"]),
                 "vicohome": v["vicohome_bird"]}
 
     def firsts(self, v, species: str) -> dict[str, bool]:

@@ -212,13 +212,13 @@ const Review = {
     v._also = new Set(v._preset?.also ?? v.label?.also_seen ?? []);
     // Count only: the species and count go into counts and eBird, the frames never train the model.
     if (!v._preset && !v.label) this.autoSeen(v, initial);
-    v._train = v._preset?.train ?? (v.label ? v.label.train !== 0 && v.label.train !== false : true);
+    v._train = v._preset?.train ?? (v.label ? v.label.train !== 0 && v.label.train !== false : !v.nameless);   // a covered lens: nothing to learn from
     const byFrame = Object.fromEntries(v.suggestions.filter((s) => s.frame_id).map((s) => [s.frame_id, s]));
     const frames = v.frames.map((f, n) => {
       const s = byFrame[f.id];
       // LM Studio's guess for this frame, never the label: say so, so it isn't mistaken for what the frame counts as.
       const cap = s ? "LM Studio: " + (s.bird_present ? `${esc(s.species || "bird?")} ${s.confidence != null ? Math.round(s.confidence * 100) + "%" : ""}`
-        : esc(s.other_animal || "no bird")) : (f.kind === "snapshot" ? "snapshot" : "LM Studio: not checked");
+        : esc(s.other_animal || "no bird")) : (f.kind === "snapshot" ? "snapshot" : v.nameless ? "" : "LM Studio: not checked");
       const why = s?.notes ? `<br><span class="note">${esc(s.notes)}</span>` : "";
       return `<div class="frame ${v._frames.has(f.id) ? "in" : ""}" data-f="${f.id}">
           <div class="imgwrap"><img loading="lazy" src="${BASE}/img/${esc(f.thumb || f.path)}" data-full="${BASE}/img/${esc(f.path)}" alt="">
@@ -240,7 +240,7 @@ const Review = {
       (v.rec_species ? `<span class="chip ${v.rec_source === "uncertain" ? "unknown" : "alt"}" title="Sent to Home Assistant">HA: ${esc(v.rec_species)}${v.rec_guess ? " (" + esc(v.rec_guess) + "?)" : ""}</span>` : "");
     const consChip = cons ? `<span class="chip sugg ${cons.known ? "" : "unknown"}" title="${cons.known ? "" : "Not in the species list"}">
         Suggested: ${esc(cons.species)} · ${Math.round(cons.confidence * 100)}% · ${cons.votes}/${cons.frames} frames</span>` : "";
-    const from = { model: "trained model", lmstudio: "LM Studio", uncertain: "uncertain", motion: "nothing moved" };
+    const from = { model: "trained model", lmstudio: "LM Studio", uncertain: "uncertain", motion: "nothing moved", lens: "lens covered" };
     const bestChip = v.best && !v.label ? `<span class="chip ${v.best.source === "uncertain" ? "unknown" : "sugg"}"
         title="The model and LM Studio combined, as Home Assistant gets it">Best guess: ${esc(v.best.species)} · ${esc(from[v.best.source] || v.best.source)}${v.best.confidence != null ? " " + Math.round(v.best.confidence * 100) + "%" : ""}</span>` : "";
     // The lead guess, then the rest. On a phone the rest folds behind a "+N" button (style.css) and the
@@ -255,6 +255,7 @@ const Review = {
       <div class="vhead"><span class="time">${esc(fmtTime(v.time))}</span>${feederChip(v)}
         ${v.disagree && !v.label ? `<span class="chip unknown" title="The trained model and LM Studio name different things: look before confirming">⚠ disagree</span>` : ""}
         ${v.flagged ? `<span class="chip unknown" title="Someone pressed Wrong bird? on the home page. Saving a label answers it.">⚑ flagged${v.flag_note ? `: “${esc(v.flag_note)}”` : ""}</span>` : ""}
+        ${v.lens ? '<span class="chip unknown" title="Much of this camera\'s usual view has lost its detail, as when snow or ice sticks to the lens. The station names no species then.">lens covered</span>' : ""}
         ${v.quiet ? '<span class="chip alt" title="The frame picker saw no movement in the clip, so LM Studio was skipped">nothing moved</span>' : ""}
         ${v.triage === "sample" && !v.label ? '<span class="chip alt" title="A filed Empty visit picked back for review as a training negative, from a time of day with few confirmed Empty visits">Empty sample</span>' : ""}
         ${v.triage === "filed" && !v.label ? '<span class="chip alt" title="Every signal called this visit Empty, so it skipped To review">filed Empty</span>' : ""}
@@ -882,12 +883,12 @@ async function galleryPage() {
   const when = new Date(day + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
   $("#g-title").textContent = `${species || "All species"} · ${day === today ? "today" : when}`;
   $("#g-summary").textContent = g.visits.length ? `${g.visits.length} visit(s), newest first. Click a frame to zoom.` : "No visits for this day.";
-  const src = { model: "model", lmstudio: "LM Studio", confirmed: "confirmed", motion: "no motion", uncertain: "not sure" };
+  const src = { model: "model", lmstudio: "LM Studio", confirmed: "confirmed", motion: "no motion", uncertain: "not sure", lens: "lens covered" };
   $("#g-visits").innerHTML = g.visits.map((v) => `
     <section class="visit">
       <div class="vhead"><span class="time">${esc(new Date(v.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span>${feederChip(v)}
         <span class="chip ${v.confirmed ? "label" : "sugg"}">${esc(v.species)}</span>
-        <span class="meta">${v.confirmed ? "confirmed by you" : `${src[v.rec_source] || esc(v.rec_source)} · ${Math.round((v.rec_conf || 0) * 100)}%`}</span>
+        <span class="meta">${v.confirmed ? "confirmed by you" : `${src[v.rec_source] || esc(v.rec_source)}${v.rec_source === "lens" ? "" : ` · ${Math.round((v.rec_conf || 0) * 100)}%`}`}</span>
         ${v.clip_href ? `<a class="meta" href="${BASE}${esc(v.clip_href)}" target="_blank" title="Play the clip (Save as keeps this name)">▶ ${esc(v.clip_name)}</a>` : ""}
         <a class="meta" href="${BASE}/admin?visit=${esc(v.trace_id)}">review ↗</a></div>
       <div class="frames">${v.frames.filter((f) => f.kind === "clip" || v.frames.length === 1).map((f) => `

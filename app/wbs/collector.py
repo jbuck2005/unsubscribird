@@ -23,6 +23,7 @@ import requests
 
 from . import feeders
 from . import frames as framelib
+from . import lens
 from .config import Settings
 from .db import DB
 
@@ -119,6 +120,7 @@ class Collector:
         self.ha_verify = settings.ha_ca_cert or True
         self.client = None
         self.on_connected = None        # callable() run after every (re)connect, e.g. HA discovery
+        self.on_covered = None          # callable(trace_id) for an older visit found to have a covered lens
         self.detector = None            # OWL-ViT (detect.Detector), when enabled: overrules "nothing moved"
 
     def clip_get(self, clip_url: str) -> requests.Response:
@@ -283,8 +285,26 @@ class Collector:
                      moved, len(rows))
         return moved
 
+    def seed_lens(self) -> None:
+        """Learn each camera's usual view from the clips already here (once), and take the names off the visits among
+        them where the lens was covered."""
+        for trace in lens.seed(self.db, self.s.image_dir, framelib.decode_small, self.stop.is_set):
+            if self.on_covered:
+                self.on_covered(trace)
+
+    def check_lens(self, trace: str, info: dict, learn: bool = True) -> None:
+        v = self.db.one("SELECT serial, ts FROM visits WHERE trace_id=?", trace)
+        try:
+            self.db.set_visit(trace, lens=lens.check(self.db, v["serial"], info.get("lens"), learn=learn))
+        except Exception:       # never lose a visit over this
+            LOG.exception("Visit %s: lens check failed", trace)
+
     def _worker(self) -> None:
         last_recheck = 0.0
+        try:
+            self.seed_lens()
+        except Exception:
+            LOG.exception("Learning the cameras' usual view failed")
         try:
             self.recheck_quiet()
         except Exception:
@@ -354,6 +374,7 @@ class Collector:
             c.execute(f"""UPDATE frames SET rejected=1 WHERE trace_id=? AND kind='clip'
                           AND id NOT IN ({','.join('?' * len(new_ids))})""", (trace, *new_ids))
         self.db.set_visit(trace, activity=info.get("activity"))
+        self.check_lens(trace, info, learn=False)      # the shorter clip was already counted
 
     def refetch_recent(self, hours: float, min_age_s: float = 0) -> dict:
         """Check every visit with a clip from the last `hours` hours; returns counts per outcome."""
@@ -412,6 +433,7 @@ class Collector:
             for f in framelib.extract_best(clip, out_dir, self.s.frames_per_visit, info):
                 self.db.add_frame(trace, "clip", rel(self.s, f["path"]), rel(self.s, f["thumb"]), f["t"],
                                   f["score"], f["width"], f["height"], f.get("motion_box"))
+            self.check_lens(trace, info)       # before the status changes: recognition starts from there
             activity = info.get("activity", 1.0)
             quiet = framelib.is_quiet(info, self.s.quiet_activity)
             if quiet and (seen := self.still_animal(trace)):

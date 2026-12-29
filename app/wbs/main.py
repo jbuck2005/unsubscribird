@@ -57,6 +57,7 @@ prelabeler = Prelabeler(settings, db)
 embedder = Embedder(threads=settings.embed_threads)
 embed_worker = EmbedWorker(settings, db, embedder, detector=Detector() if settings.detect_enabled else None)
 collector.detector = embed_worker.detector
+collector.on_covered = lambda trace: recognizer.refresh(trace)
 health = DeepHealth(embed_worker.detector, embedder)
 trainer = Trainer(db, embed_worker, settings.data_dir / "models")
 recognizer = Recognizer(settings, db, collector.publish, canonical=lambda n: canonical(n, species_index()))
@@ -391,9 +392,11 @@ def about_links(names) -> dict[str, dict[str, str]]:
 NOT_PRIVATE = f"""LOWER(COALESCE(l.species, v.rec_species, '')) != '{PRIVATE.lower()}'
                   AND NOT EXISTS (SELECT 1 FROM json_each(COALESCE({ALSO}, '[]'))
                                   WHERE LOWER(value) = '{PRIVATE.lower()}')"""
+# A bird behind a covered lens (lens.py) shows too, without a name.
 PUBLIC_VISIT = f"""v.excluded=0 AND COALESCE(l.species, v.rec_species) != 'Empty'
                   AND (l.species IS NOT NULL OR (v.rec_species IN (SELECT name FROM species)
-                                                 AND v.rec_species NOT IN ('Other animal', 'Unknown bird')))
+                                                 AND v.rec_species != 'Other animal'
+                                                 AND (v.rec_species != 'Unknown bird' OR v.rec_source='lens')))
                   AND {NOT_PRIVATE}"""
 # "Shown without a login" set to confirmed visits only: a person has labelled it, and not as Empty.
 PUBLIC_CONFIRMED = f"v.excluded=0 AND l.species IS NOT NULL AND l.species != 'Empty' AND {NOT_PRIVATE}"
@@ -440,7 +443,9 @@ def visit_disagrees(trace_id: str, index: dict[str, str]) -> bool:
     sugg = [dict(s) for s in db.q("""SELECT s.source, s.bird_present, s.species, s.confidence, s.other_animal
                                      FROM suggestions s LEFT JOIN frames f ON f.id=s.frame_id
                                      WHERE s.trace_id=? AND s.source IN ('vlm','motion','model')
-                                       AND (s.frame_id IS NULL OR f.rejected=0) ORDER BY s.id""", trace_id)]
+                                       AND (s.frame_id IS NULL OR f.rejected=0)
+                                       AND s.trace_id NOT IN (SELECT trace_id FROM visits WHERE rec_source='lens')
+                                     ORDER BY s.id""", trace_id)]
     models = [s for s in sugg if s["source"] == "model"]
     cons = consensus([s for s in sugg if s["source"] != "model"])
     if cons:
@@ -454,6 +459,8 @@ def visit_uncertain(trace_id: str, index: dict[str, str]) -> bool:
     uncertain or not in the species list, there is a second species to check, the model and LM Studio disagree, or
     someone marked it Wrong bird?."""
     d = recognizer.decide_visit(trace_id)[0]
+    if d["source"] == "lens":       # no name to check: Confirm all may save it as Unknown bird, count only
+        return db.one("SELECT 1 FROM visits WHERE trace_id=? AND flagged IS NOT NULL", trace_id) is not None
     return (d["source"] == "uncertain" or bool(d["also"] or d["maybe"]) or (d["species"] or "").strip().lower() not in index
             or visit_disagrees(trace_id, index)
             or db.one("SELECT 1 FROM visits WHERE trace_id=? AND flagged IS NOT NULL", trace_id) is not None)
@@ -526,6 +533,8 @@ def review_json(v, index: dict[str, str]) -> dict[str, Any]:
     best = seen = None
     if not out["label"]:
         d = recognizer.decide_visit(v["trace_id"])[0]
+        if v["lens"] and d["source"] in ("lens", "uncertain"):      # the names are guesses about a blur: leave them out
+            out.update(nameless=True, suggestions=[], consensus=None, model=None, bioclip=None, disagree=False)
         name = canonical(d["guess"] if d["source"] == "uncertain" else d["species"], index)
         if name:
             best = {"species": name, "source": d["source"], "confidence": d["confidence"]}
@@ -758,7 +767,7 @@ def public_day(day: str | None, species: str | None) -> dict[str, Any]:
         clip = clip_basename(r, None if name == "Mystery bird" else name) + ".mp4" if r["clip"] else None
         out.append({"id": r["pid"], "ts": r["ts"], "species": tile, "feeder": feeder_ids.get(r["serial"]),
                     "also": [s for s in [name, *also[r["trace_id"]]] if s != tile],
-                    "dot": colours.get(r["shown"] if tile == name else tile, ""),
+                    "lens": bool(r["lens"] and r["rec_source"] == "lens"), "dot": colours.get(r["shown"] if tile == name else tile, ""),
                     "clip": clip and f"/clips/{r['pid']}/{clip}", "poster": posters.get(tile), "posters": posters})
     out.reverse()   # newest first
     return {"day": d.isoformat(), "today": d == datetime.now().date(), "species": species,
