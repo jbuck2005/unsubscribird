@@ -5,6 +5,12 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-29: Wrong bird note wording
+
+**Changed:** `dev/wrong-bird-wording`. The thank-you note and the button's tooltip on the home page say "somebody" instead of "a grown-up". The portal already said "someone".
+**Checked:** 450 tests pass.
+**Next:** Merged into edge (#120), after the lens-covered one.
+
 ## 2026-12-29: Snow or ice on the lens
 
 **Changed:** `dev/lens-covered`. When much of a camera's usual view has lost its detail, a bird is shown with its picture and "lens covered" instead of a species, and Review starts with Count only. No setup and no training: each camera is compared with its own usual view.
