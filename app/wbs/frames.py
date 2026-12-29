@@ -224,13 +224,15 @@ def cut(path: Path, t: float, out: Path, width: int | None = None) -> None:
 def extract_best(clip: Path, out_dir: Path, k: int, info: dict | None = None) -> list[dict]:
     """Returns [{t, score, path, thumb, width, height}] for the k best frames.
     If `info` is given, info['activity'] is set to the clip's highest activity score and info['blob'] to its
-    largest changed region (largest_blob)."""
+    largest changed region (largest_blob), and info['lens'] to what lens.py needs to see a covered lens."""
+    from . import lens
     duration, w, h = probe(clip)
     small = decode_small(clip)
     scores = score_frames(small)
     if info is not None:
         info["activity"] = float(max(scores)) if scores else 0.0
         info["blob"] = largest_blob(small)
+        info["lens"] = lens.look(small)
     picks = choose(scores, k)
     results = []
     for p in picks:

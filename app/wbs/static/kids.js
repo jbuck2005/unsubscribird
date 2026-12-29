@@ -127,7 +127,7 @@ function render(keepPlaying) {
     <article class="tile" data-i="${i}" tabindex="0" aria-label="${esc(v.species)} at ${esc(fmtTime(v.ts))}">
       ${v.clip ? `<video muted loop playsinline preload="none" ${v.poster ? `poster="${esc(v.poster)}"` : ""} data-src="${esc(v.clip)}"></video>
       <span class="play">▶</span>` : `<img class="still" loading="lazy" alt="" data-src="${esc(v.poster || "")}">`}
-      <div class="label"><span>${dot(v.dot)}${esc(v.species)}${(v.also || []).length ? ` <small>+ ${esc(v.also.join(", "))}</small>` : ""}</span><span class="time">${esc([fmtTime(v.ts), feederName(v.feeder)].filter(Boolean).join(" · "))}</span></div>
+      <div class="label"><span>${dot(v.dot)}${esc(v.species)}${(v.also || []).length ? ` <small>+ ${esc(v.also.join(", "))}</small>` : ""}${v.lens ? " <small>lens covered</small>" : ""}</span><span class="time">${esc([fmtTime(v.ts), feederName(v.feeder)].filter(Boolean).join(" · "))}</span></div>
     </article>`).join("");
   $$("#grid .tile").forEach((t) => {
     const vid = $("video", t), still = $("img.still", t);

@@ -175,6 +175,14 @@ don't give either one's broker login to someone who shouldn't see the other feed
   place, right after download: a lossless stream copy from the first keyframe at or after `UNSUB_CLIP_SKIP_SECONDS`
   (default 2; the camera's keyframes are 2 s apart). Clips with no keyframe within 0.5 s after that, or that would
   drop under 2 s, stay whole. `visits.clip_cut` records the cut.
+* **A covered lens gets no species.** Snow, ice or frost on the lens hides part of the picture, and a name for what is
+  behind it is a guess. The station compares each clip with that camera's own usual view: a large patch, also in the
+  upper part of the picture, that has lost its detail without turning dark means the lens is covered. A bird is then
+  an *Unknown bird* with its picture and clip, shown as "Mystery bird, lens covered" on the home page. Review leaves
+  out the guesses and starts with **Count only** ticked, so these frames don't train the model; if you can tell the
+  bird, type its name. Empty stays Empty. There is nothing to set up: a camera is judged after its first 10 clips, and
+  the station keeps 160 numbers per camera for this, no pictures. A patch only along the bottom isn't noticed, since
+  snow piled in the feeder looks the same. Home Assistant gets `lens_covered` on *Last visit*. `visits.lens` records it.
 * **Sure Empty visits skip review.** A visit goes to the **Filed Empty** queue instead of To review when every
   signal agrees it is empty: nothing moved (or LM Studio saw nothing in any frame), the detector boxed nothing,
   the trained model (if one is active) says Empty at 90 % or more, and nobody flagged it. It still counts as Empty,
@@ -200,7 +208,7 @@ don't give either one's broker login to someone who shouldn't see the other feed
 
 **Kids' page, http://your-server:8095/ (public).** The day's bird clips, newest first (also oldest first, or by bird with the rarest first). Hover
 plays a tile silently; click opens a big player that auto-plays, with ◀ ▶ (also ← → and Esc, or swipe). Day arrows
-and per-bird chips. Empty visits never appear. A new visit appears by itself once it is recognised as a named species; anything else (Uncertain, Unknown bird, Other animal) waits until you confirm it, and a confirmed Unknown bird shows as "Mystery bird". Ctrl-click a clip (or 🃏 in the player) for the bird's trading card
+and per-bird chips. Empty visits never appear. A new visit appears by itself once it is recognised as a named species; anything else (Uncertain, Unknown bird, Other animal) waits until you confirm it (a bird behind a covered lens doesn't), and a confirmed Unknown bird shows as "Mystery bird". So does a bird seen through a covered lens, with "lens covered" beside it. Ctrl-click a clip (or 🃏 in the player) for the bird's trading card
 with its stats; ⚑ Wrong bird? sends the visit to Review's Flagged queue. 📖 opens the collection book (`/collection`): a
 sticker for every bird found this year, and blanks for the ones on your species list still to find.
 
