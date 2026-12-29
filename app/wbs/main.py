@@ -487,9 +487,11 @@ def visit_json(v, index: dict[str, str]) -> dict[str, Any]:
     model_sugg = others.get("model")
     check = db.one("""SELECT c.*, m.id model FROM label_checks c JOIN models m ON m.id=c.model_id AND m.active=1
                       WHERE c.trace_id=?""", v["trace_id"])
-    # The clip's name follows the best "detection": your label > recognised result > LM Studio's suggestion.
+    # The clip's name follows the best "detection": your label > recognised result > LM Studio's suggestion (which is
+    # only a guess about a blur when the lens was covered: "unidentified" then).
     named = (label["species"] if label else None) or \
-        (v["rec_species"] if v["rec_species"] not in (None, "Uncertain") else None) or (cons or {}).get("species")
+        (v["rec_species"] if v["rec_species"] not in (None, "Uncertain") else None) or \
+        (None if v["lens"] else (cons or {}).get("species"))
     clip_name = clip_basename(v, named) + ".mp4" if v["clip"] else None
     # The serial number stays in the database: pages get the feeder's name (feeders.py), if there are several.
     visit = {k: x for k, x in dict(v).items() if k not in ("serial", "camera")}

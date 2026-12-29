@@ -3,9 +3,9 @@
 ## Unreleased
 
 * **Snow or ice on the lens: no more made-up species.** When much of a camera's usual view has lost its detail, a bird
-  is shown with its picture and "lens covered" instead of a name, and Review starts with Count only. It needs no setup
-  and no training. After the update the station also takes the names off recent visits you haven't confirmed where the
-  lens was covered. New, and tested on few examples so far, so look at what it marks.
+  is shown with its picture and "lens covered" instead of a name, also in the clip's file name, and Review starts with
+  Count only. It needs no setup and no training. After the update the station also takes the names off recent visits you
+  haven't confirmed where the lens was covered. New, and tested on few examples so far, so look at what it marks.
 * Visits that reach the camera's cloud hours late are collected too, also when ten newer ones came first (needs
   ha-vicohome-bridge 0.5.1). They get their clip: a visit without one now waits half an hour from when it arrived,
   not from when it happened.
