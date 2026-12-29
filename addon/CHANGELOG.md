@@ -15,6 +15,7 @@
   as Uncertain. For every model, an unboxed frame LM Studio calls empty no longer adds a species.
 * **A short bird visit is no longer called Empty** when the trained model and LM Studio name different birds in the one
   frame that shows it. It is Uncertain, with the model's bird as the guess.
+* Home page: after "Wrong bird?" the thank-you note says somebody will check the bird, not a grown-up.
 * Review: LM Studio's notes no longer look struck through, and the buttons on a frame stay on the picture.
 
 ## 0.32.0
