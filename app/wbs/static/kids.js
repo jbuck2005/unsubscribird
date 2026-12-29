@@ -255,7 +255,7 @@ $("#v-flag").addEventListener("submit", async (e) => {
   $("#v-flag-note").value = "";
   const msg = $("#v-flag-msg");
   msg.hidden = false;
-  msg.textContent = r.ok ? "Thanks! A grown-up will check this bird." : "Sorry, that didn't work.";
+  msg.textContent = r.ok ? "Thanks! Somebody will check this bird." : "Sorry, that didn't work.";
   if (r.ok) { state.flagged[v.id] = true; $("#v-flag-btn").disabled = true; }
 });
 function step(n) {
