@@ -5,6 +5,12 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-29: Clip names with a covered lens
+
+**Changed:** `dev/lens-clip-name`. An Uncertain visit with a covered lens still had LM Studio's guess in its clip name. It is "unidentified" now, until I name the bird myself. Saved visits change too, since the name is made when the page asks for it.
+**Checked:** 451 tests pass. Not on a station yet.
+**Next:** Merged into edge (#121). Then look at the covered visits in Review.
+
 ## 2026-12-29: Wrong bird note wording
 
 **Changed:** `dev/wrong-bird-wording`. The thank-you note and the button's tooltip on the home page say "somebody" instead of "a grown-up". The portal already said "someone".
