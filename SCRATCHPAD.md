@@ -5,6 +5,12 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-29: Snow or ice on the lens
+
+**Changed:** `dev/lens-covered`. When much of a camera's usual view has lost its detail, a bird is shown with its picture and "lens covered" instead of a species, and Review starts with Count only. No setup and no training: each camera is compared with its own usual view.
+**Checked:** 450 tests pass. On saved clips it found every covered lens and flagged no clear one, buried feeders included. The limits come from those same few examples. Not on a station yet.
+**Next:** Merged into edge (#119). Then watch what it marks at the next snowfall.
+
 ## 2026-12-28: Short bird visits called Empty
 
 **Changed:** `dev/short-visit-not-empty`. Three empty frames outvote a bird that was there for one, and when LM Studio named another bird in that frame the visit became Empty. If the detector boxed an animal and the model is sure of it, the visit is now Uncertain with that animal as the guess.
