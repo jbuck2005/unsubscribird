@@ -8,6 +8,8 @@ story of each is in [`RELEASES.md`](RELEASES.md).
 * **🚫 Flag for removal** takes the place of Remove. The visit is still hidden from everybody at once and its files are
   deleted here, but now the viewer can say why, and whoever runs the station decides on its Review page whether it stays
   off or comes back. The Review part needs a station newer than 0.32.0.
+  The firewall doesn't look for attacks in that note, so words that resemble code don't stop a flag, and the page says
+  so when a flag was refused and the visit is still up.
 
 ## 0.1.0
 

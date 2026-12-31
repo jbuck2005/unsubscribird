@@ -12,6 +12,10 @@
 			# The station's uploads: Coraza would hold a whole clip in memory. Their address and headers are still
 			# checked, and the portal checks the key, the size and the kind of file itself.
 			SecRule REQUEST_FILENAME "@beginsWith /api/station/" "id:1000,phase:1,pass,nolog,ctl:requestBodyAccess=Off,setvar:'tx.allowed_methods=|GET| |POST| |PUT| |DELETE|',setvar:'tx.allowed_request_content_type=|application/json| |image/jpeg| |video/mp4|'"
+			# Why somebody wants a visit removed: words such as "ALERT(!)" or "; echo" look like an attack, and a refused
+			# flag leaves the visit up. Only this field of this request is left out; the portal limits its length, and it is
+			# only ever shown as text.
+			SecRule REQUEST_FILENAME "@rx ^/api/visits/[0-9a-f]{32}/remove$" "id:1001,phase:1,pass,nolog,ctl:ruleRemoveTargetByTag=OWASP_CRS;ARGS:json.note"
 			Include @crs-setup.conf.example
 			Include @owasp_crs/*.conf
 			# A good password looks like an attack to these rules, and a match would be written to the log.

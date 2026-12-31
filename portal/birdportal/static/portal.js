@@ -176,7 +176,12 @@ $("v-form").addEventListener("submit", async (e) => {
       return;
     }
     $("v-msg").textContent = "Thanks! Someone will have a look.";
-  } catch (err) { $("v-msg").textContent = err.message; }
+  } catch (err) {
+    // Refused before anything was done: whoever wants it gone must know that everybody still sees it.
+    $("v-msg").textContent = kind !== "remove" ? err.message :
+      err.status === 429 ? "Too many at once. This visit is still up. Try again later." :
+      [403, 422].includes(err.status) ? "The flag was refused, so this visit is still up. Try again with other words, or without a note." : err.message;
+  }
   $("v-msg").hidden = false;
 });
 $("v-wrong").onclick = () => ask("wrong");

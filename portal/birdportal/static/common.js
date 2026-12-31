@@ -8,7 +8,7 @@ async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} :
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (r.status === 401) { location.href = "/login"; throw new Error("signed out"); }
-  if (!r.ok) throw new Error(r.status === 429 ? "Too many at once. Try again later." : "That didn't work. Try again.");
+  if (!r.ok) throw Object.assign(new Error(r.status === 429 ? "Too many at once. Try again later." : "That didn't work. Try again."), { status: r.status });
   return r.json();
 }
 function problem(err) { $("problem").textContent = err ? err.message : ""; $("problem").hidden = !err; }

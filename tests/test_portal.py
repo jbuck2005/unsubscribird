@@ -990,6 +990,19 @@ def review(home, monkeypatch):
     return c
 
 
+def test_the_reason_for_a_removal_is_limited_and_kept_as_typed(store):
+    """The portal's firewall leaves this field alone (web/site.caddy), so the portal itself has to be strict with it."""
+    s, v = station(store), viewer(store)
+    add(s)
+    for bad in ({"note": "x" * 201}, {"note": ["a"]}, {"note": {"a": "b"}}, {"note": None}, []):
+        assert v.post(f"/api/visits/{PID}/remove", json=bad).status_code == 422, bad
+    assert v.get(f"/media/{PID}.jpg").status_code == 200                        # refused: still up
+    note = "ALERT(!) it's <b>me</b>; echo"
+    assert v.post(f"/api/visits/{PID}/remove", json={"note": f" {note}\n\t"}).status_code == 200
+    assert [f["note"] for f in s.get("/api/station/feedback").json()["feedback"]] == [note]
+    assert "ALERT(!)" not in "".join(v.get(path).text for path in ("/", "/api/day", "/api/birds", "/api/about"))
+
+
 def test_a_removal_flag_comes_first_in_review_and_hides_the_visit(home, store, flagged, review):
     v = home.db.one("SELECT * FROM visits WHERE trace_id='traceA001'")
     assert v["removal"] and v["removal_note"] == "my neighbour <b>walks</b> by"
