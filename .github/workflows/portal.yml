@@ -75,5 +75,14 @@ jobs:
           in=$(sed -n 's/^set-cookie: \(__Host-portal=[^;]*\).*/\1/Ip' /tmp/head)
           expect 200 -H "Cookie: $in" "$at/api/pictures?species=Steller%27s+Jay"
           expect 404 -H "Cookie: $in" -H "Origin: https://birds.example.org" -H "Content-Type: application/json" -d "{\"species\":\"Steller's Jay\",\"frame\":7}" "$at/api/pictures"
+          # Flagging a visit for removal: a note that looks like an attack gets through, there and nowhere else
+          json=(-H "Origin: https://birds.example.org" -H "Content-Type: application/json" -H "Cookie: $in")
+          note="{\"note\":\"ALERT(!) it's me; echo <script>alert(1)</script> ' OR 1=1 --\"}"
+          expect 200 -X PUT -H "Authorization: Bearer $key" -H "Content-Type: application/json" -d '{"ts":1790000000,"day":"2026-09-21","time":"09:13","species":"Blue Jay"}' "$at/api/station/visits/$pic"
+          expect 403 "${json[@]}" -d "$note" "$at/api/visits/$pic/wrong"
+          expect 403 "${json[@]}" -d "{\"note\":\"\",\"x\":\"<script>alert(1)</script>\"}" "$at/api/visits/$pic/remove"
+          expect 403 "${json[@]}" -d '{"note":""}' "$at/api/visits/$pic/remove?x=%3Cscript%3Ealert(1)%3C/script%3E"
+          expect 200 "${json[@]}" -d "$note" "$at/api/visits/$pic/remove"
+          curl -s -H "Host: birds.example.org" -H "Authorization: Bearer $key" "$at/api/station/feedback" | grep -F "ALERT(!) it's me; echo <script>"
       - if: failure()
         run: docker compose logs --tail 100
