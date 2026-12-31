@@ -5,6 +5,12 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-31: Removal notes and the portal's firewall
+
+**Changed:** `dev/portal-flag-note`. The firewall refused a removal flag when its note looked like code, and the visit stayed up. It now skips that one field, and the page says when a flag was refused and the visit is still up.
+**Checked:** the full test suite, 30 made-up notes through the firewall with blocking on, and the dialog in a browser. Merged into edge as PR 126. Not on a live server yet.
+**Next:** update the portal. The station doesn't need it.
+
 ## 2026-12-31: Auto-confirm high-confidence visits
 
 - I was confirming a lot of visits the station already had right, so sure ones now skip To review and go to a new Auto-confirmed queue.
