@@ -5,6 +5,12 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-31: Flag portal images for removal
+
+**Changed:** `dev/portal-flag-removal`. Remove on the portal is now "Flag for removal", with an optional note. The visit is hidden at once on the portal and on the station's pages without a login, and it comes first in Review, in a red Removal tab. I decide there: Keep it off or Show it again.
+**Checked:** the full test suite, and the whole path in a browser with made-up visits. Merged into edge as PR 124. Not on a real station and portal yet.
+**Next:** update the portal, then flag one real visit to try it.
+
 ## 2026-12-31: Visits without a yellow box start as Count only
 
 **Changed:** `dev/unboxed-count-only`. In Review, a visit named as a bird, squirrel or chipmunk without a yellow box in any frame now starts with Count only ticked, also for Confirm all. I can untick it. Empty, Person, Other animal and saved labels stay as they were.
