@@ -5,6 +5,12 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-31: Birds in visits called Empty
+
+**Changed:** `dev/birds-called-empty`. A clip that seems empty is now checked frame by frame. The clearest moment where something is in view is added to the visit, which usually becomes Uncertain and waits in To review. Confirm all skips it, and only that frame starts ticked. A clip that gets longer later is checked again.
+**Checked:** 470 tests pass, and the search was tried on copies of real clips, with no false alarms there. Merged into edge as PR 122. Not watched on a station yet.
+**Next:** watch for empty visits that turn Uncertain in wind, moving shadows or snow; the 0.35% limit may need to change.
+
 ## 2026-12-29: Clip names with a covered lens
 
 **Changed:** `dev/lens-clip-name`. An Uncertain visit with a covered lens still had LM Studio's guess in its clip name. It is "unidentified" now, until I name the bird myself. Saved visits change too, since the name is made when the page asks for it.
