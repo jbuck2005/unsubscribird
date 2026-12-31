@@ -183,6 +183,11 @@ don't give either one's broker login to someone who shouldn't see the other feed
   bird, type its name. Empty stays Empty. There is nothing to set up: a camera is judged after its first 10 clips, and
   the station keeps 160 numbers per camera for this, no pictures. A patch only along the bottom isn't noticed, since
   snow piled in the feeder looks the same. Home Assistant gets `lens_covered` on *Last visit*. `visits.lens` records it.
+* **No yellow box, no training by default.** When a visit is named as a bird, squirrel or chipmunk but the detector put
+  a yellow box in none of its frames, Review starts with **Count only** ticked, also for **Confirm all**: it counts,
+  and its frames don't train the model. Untick it when the pictures are good. For a bird the box has to be a bird's.
+  Empty, Person and Other animal start as before, since the detector doesn't look for those, and so does everything
+  with the detector off. Labels already saved stay as they are.
 * **A second look before Empty.** Birds often stay for less than a second, between the moments the frame picker looks
   at. A clip that seems empty is checked again frame by frame, and if something was in view, that moment is added to
   the visit's frames. The visit is then usually Uncertain, with the bird as the guess if the model can name it.

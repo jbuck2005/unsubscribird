@@ -33,6 +33,11 @@ const feederOptions = (feeders, chosen) => `<option value="">All feeders</option
 const NOT_BIRDS = ["Squirrel", "Chipmunk", "Other animal", "Person"];
 // The detector (OWL-ViT) boxed a bird in this frame: the solid yellow box on the review card.
 const birdBoxed = (f) => f.det_source === "owlvit" && f.det_label === "bird";
+// A named bird, squirrel or chipmunk (all the detector looks for) without a yellow box in any frame: the visit starts
+// as Count only. Not before the detector has looked at every frame, and never with the detector off (f.scanned).
+const unboxed = (v, species) => !!species && !["Empty", "Other animal", "Person"].includes(species) &&
+  v.frames.length > 0 && v.frames.every((f) => f.scanned) &&
+  !v.frames.some(NOT_BIRDS.includes(species) ? (f) => f.det_source === "owlvit" : birdBoxed);
 
 const Review = {
   queue: "review", visits: [], focus: 0, species: [], feeder: "",   // feeder: an id, "" = all
@@ -95,7 +100,7 @@ const Review = {
       : q === "excluded" ? "Visits kept out of counts, eBird and training. <b>Restore</b> puts one back."
       : q === "filed" ? "Visits every signal calls Empty: nothing moved (or LM Studio saw nothing), the detector boxed nothing and the trained model agrees. They count as Empty but don't train, and their clips are deleted like confirmed Empty ones. Each morning a few of the day before come back to <b>To review</b> as training negatives. <b>Back to review</b> if one isn't empty, or <b>Confirm all</b> to make the ones so far training data."
       : q === "disagree" ? "Visits to review where the trained model and LM Studio name different things, newest first. Each card starts on LM Studio's answer, so check the frames before you confirm. These are also in <b>To review</b>; a squirrel and a bird in one clip often lands here. <b>Confirm all</b> skips them: confirm each with Enter (or change the card first)."
-      : "Correct any visits that are wrong, then <b>Confirm all</b> saves the visits so far with their current species. More load as you scroll down, and those count once they have been on screen. Only confirmed visits become training data. Frames with a ✓ are used, and only frames where the detector boxed a bird (yellow box) start ticked; click a frame to include or exclude it, ↻ to swap a blurry frame for a sharper one from the clip, ◀ ▶ to move a frame 1 s back or forward (Shift+click: 0.2 s), <b>🎞 Pick a frame from the clip</b> to step through the clip and add the exact frame on screen, or 🏷 when a frame shows another species (a squirrel in a chickadee visit). Tick <b>Count only</b> when the bird is too hidden or blurry to learn from: it still counts, but trains nothing.";
+      : "Correct any visits that are wrong, then <b>Confirm all</b> saves the visits so far with their current species. More load as you scroll down, and those count once they have been on screen. Only confirmed visits become training data. Frames with a ✓ are used, and only frames where the detector boxed a bird (yellow box) start ticked; click a frame to include or exclude it, ↻ to swap a blurry frame for a sharper one from the clip, ◀ ▶ to move a frame 1 s back or forward (Shift+click: 0.2 s), <b>🎞 Pick a frame from the clip</b> to step through the clip and add the exact frame on screen, or 🏷 when a frame shows another species (a squirrel in a chickadee visit). Tick <b>Count only</b> when the bird is too hidden or blurry to learn from: it still counts, but trains nothing. It starts ticked when no frame has a yellow box; untick it if the pictures are good.";
     $$("#queues button").forEach((b) => b.classList.toggle("on", b.dataset.q === q));
     $("#queues button.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });   // phones: the chips scroll sideways
     $("#r-sure").hidden = q !== "review";
@@ -216,7 +221,11 @@ const Review = {
     v._also = new Set(v._preset?.also ?? v.label?.also_seen ?? []);
     // Count only: the species and count go into counts and eBird, the frames never train the model.
     if (!v._preset && !v.label) this.autoSeen(v, initial);
-    v._train = v._preset?.train ?? (v.label ? v.label.train !== 0 && v.label.train !== false : !v.nameless);   // a covered lens: nothing to learn from
+    // It starts ticked for a covered lens (nothing to learn from) and when no frame has a yellow box. That is judged on
+    // the frames the card first had: a frame just swapped in has no box yet.
+    v._first = v._preset?.first ?? v;
+    v._trainByHand = !!v._preset?.trainByHand;
+    v._train = v._preset?.train ?? (v.label ? v.label.train !== 0 && v.label.train !== false : this.defaultTrain(v, initial));
     const byFrame = Object.fromEntries(v.suggestions.filter((s) => s.frame_id).map((s) => [s.frame_id, s]));
     const frames = v.frames.map((f, n) => {
       const s = byFrame[f.id];
@@ -291,7 +300,7 @@ const Review = {
         <input class="countin" type="number" min="1" max="99" placeholder="How many?" value="${esc(v._preset?.count ?? v.label?.count ?? "")}" aria-label="How many at once"
           title="The most birds of this species at once, for a FeederWatch count. Leave empty for one, or LM Studio's count.">
         <label class="countonly" title="Count this visit (species, how many, eBird) but keep its frames out of training, e.g. a bird hidden behind the feeder or a blurry clip (o)">
-          <input type="checkbox" ${v._train ? "" : "checked"}> Count only</label>
+          <input type="checkbox" ${v._train ? "" : "checked"}> Count only<span class="nobox" ${this.noBox(v) ? "" : "hidden"}>(no yellow box)</span></label>
         <button class="btn primary" data-a="confirm">${v.label ? "Update" : "Confirm"} ⏎</button>
         <button class="btn" data-a="Empty" title="Set to Empty (confirm later)">Empty (e)</button>
         <button class="btn" data-a="Squirrel">Squirrel (s)</button>
@@ -368,10 +377,22 @@ const Review = {
     a.href = BASE + res.clip_href; a.textContent = `▶ ${res.clip_name}`;
   },
 
+  // Whether an unlabelled visit's frames start as training data for this species.
+  defaultTrain(v, species) { return !v.nameless && !unboxed(v._first, species); },
+
+  // Count only because no frame has a yellow box, not because someone ticked it.
+  noBox(v) { return !v.label && !v._train && !v._trainByHand && !v.nameless; },
+
+  showCountOnly(v, el) {
+    $(".countonly input", el).checked = !v._train;
+    $(".countonly .nobox", el).hidden = !this.noBox(v);
+    el.classList.toggle("notrain", !v._train);
+  },
+
   setTrain(v, el, on) {
     v._train = on;
-    $(".countonly input", el).checked = !on;
-    el.classList.toggle("notrain", !on);
+    v._trainByHand = true;      // a person's choice stays when the species changes
+    this.showCountOnly(v, el);
     const m = $(".msg", el);
     m.className = "msg";
     m.textContent = on ? "Ticked frames will be training data." : "Count only: the species and count are kept, the frames won't train the model.";
@@ -493,7 +514,8 @@ const Review = {
       const nv = await api(`/api/visits/${v.trace_id}`);
       const frames = new Set(v._frames); frames.add(r.frame.id);
       nv._preset = { species: $(".actions input", el).value, frames, fs: new Map(v._fs), also: v._also,
-        count: $(".countin", el)?.value, edited: v._edited || !!v.label, train: v._train };
+        count: $(".countin", el)?.value, edited: v._edited || !!v.label, train: v._train,
+        trainByHand: v._trainByHand, first: v._first };
       const ne = this.rerender(v, nv, el);
       const s = r.suggestion;
       $(".msg", ne).textContent = `Added the frame at ${r.frame.t}s, ticked` +
@@ -525,7 +547,8 @@ const Review = {
       if (v._frames.has(fid) || !frames.size) frames.add(r.frame.id);
       const fs = new Map(v._fs);
       if (fs.has(fid)) { fs.set(r.frame.id, fs.get(fid)); fs.delete(fid); }
-      nv._preset = { species: $(".actions input", el).value, frames, fs, also: v._also, count: $(".countin", el)?.value, edited: v._edited, train: v._train };
+      nv._preset = { species: $(".actions input", el).value, frames, fs, also: v._also, count: $(".countin", el)?.value, edited: v._edited,
+                     train: v._train, trainByHand: v._trainByHand, first: v._first };
       const i = this.visits.indexOf(v);
       this.visits[i] = nv;
       const ne = this.card(nv, i);
@@ -635,6 +658,7 @@ const Review = {
     $(".actions input", el).value = name;
     this.markEdited(v, el);
     if (!v.label) {
+      if (!v._trainByHand) { v._train = this.defaultTrain(v, name); this.showCountOnly(v, el); }
       v._frames = new Set(this.defaultFrames(v, name));
       if (v.seen && !v._byHand) { this.autoSeen(v, name); this.renderAlso(v, el); }
       $$(".frame", el).forEach((fe) => {
@@ -671,6 +695,7 @@ const Review = {
   showTrain(v, el) {
     const c = $(".countonly-chip", el);
     if (c) c.hidden = !v.label || v.label.train !== false;
+    this.showCountOnly(v, el);
   },
 
   async keep(v, el) {
@@ -704,6 +729,8 @@ const Review = {
 
   async unlabel(v, el) {
     await api(`/api/visits/${v.trace_id}/label`, { method: "DELETE" });
+    // Saved other than it would start: a person's choice, which stays when the species changes.
+    if (v._train !== this.defaultTrain(v, v.label?.species)) v._trainByHand = true;
     v.label = null; el.classList.remove("done"); this.showTrain(v, el); $(".msg", el).textContent = "Label removed."; this.counts(); this.updateConfirmAll();
   },
 

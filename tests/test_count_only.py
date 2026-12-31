@@ -1,7 +1,12 @@
 """Count-only labels: a visit counts (species, how many, eBird) without its frames becoming training data."""
+import json
+import re
+import shutil
+import subprocess
 from datetime import date, datetime
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from test_mixed import mixed_visit
@@ -76,3 +81,78 @@ def test_exclude_still_drops_the_visit_from_counts():
 def test_review_page_offers_count_only():
     js = (Path(main.__file__).parent / "static" / "app.js").read_text()
     assert 'class="countonly"' in js and "train: v._train" in js
+
+
+# ---- a visit without a yellow box starts as Count only ----
+def starts_count_only(frames: list[dict], species: str) -> bool:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    js = (Path(main.__file__).parent / "static" / "app.js").read_text()
+    src = "".join(re.search(rf"\nconst {n} = .*?;\n", js, re.S).group(0) for n in ("NOT_BIRDS", "birdBoxed", "unboxed"))
+    src += f"\nconsole.log(unboxed({json.dumps({'frames': frames})}, {json.dumps(species)}));"
+    return json.loads(subprocess.run([node, "-e", src], capture_output=True, text=True, check=True).stdout)
+
+
+def shot(source=None, label=None, scanned=True):
+    return {"det_source": source, "det_label": label, "scanned": scanned}
+
+
+BIRD, SQUIRREL, MOVED, NOTHING = shot("owlvit", "bird"), shot("owlvit", "squirrel"), shot("motion"), shot()
+
+
+@pytest.mark.parametrize("frames,species,expected", [
+    ([MOVED, NOTHING], "Blue Jay", True),              # the dashed box around movement is not the detector's
+    ([NOTHING, BIRD], "Blue Jay", False),              # one boxed frame is enough
+    ([SQUIRREL], "Blue Jay", True),                    # the box has to be a bird's
+    ([SQUIRREL], "Squirrel", False),
+    ([MOVED], "Squirrel", True),
+    ([NOTHING], "Empty", False),                       # Empty never has a box and must still train
+    ([NOTHING], "Person", False),                      # the detector doesn't look for these
+    ([NOTHING], "Other animal", False),
+    ([NOTHING], "", False),                            # nothing named yet
+    ([NOTHING, shot(scanned=False)], "Blue Jay", False),   # not looked at yet, or the detector is off
+    ([], "Blue Jay", False),
+])
+def test_named_visit_without_a_yellow_box_starts_as_count_only(frames, species, expected):
+    assert starts_count_only(frames, species) is expected
+
+
+@pytest.mark.parametrize("frames,species,train,by_hand", [
+    ([BIRD], "Blue Jay", False, True),        # Count only by choice: a yellow box is there
+    ([NOTHING], "Blue Jay", True, True),      # trained by choice, without one
+    ([NOTHING], "Blue Jay", False, False),    # as it starts: it may follow the species
+    ([BIRD], "Blue Jay", True, False),
+])
+def test_removing_a_label_keeps_a_choice_made_by_hand(frames, species, train, by_hand):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    js = (Path(main.__file__).parent / "static" / "app.js").read_text()
+    src = "".join(re.search(rf"\nconst {n} = .*?;\n", js, re.S).group(0) for n in ("NOT_BIRDS", "birdBoxed", "unboxed"))
+    methods = re.search(r"\n  defaultTrain\(.*?\},\n", js).group(0) + re.search(r"\n  async unlabel\(.*?\n  \},\n", js, re.S).group(0)
+    v = {"trace_id": "t", "frames": frames, "label": {"species": species}, "_train": train, "_trainByHand": False}
+    src += f"""
+const api = async () => {{}}, $ = () => ({{}});
+const R = {{ {methods} showTrain() {{}}, counts() {{}}, updateConfirmAll() {{}} }};
+const v = {json.dumps(v)}; v._first = v;
+R.unlabel(v, {{ classList: {{ remove() {{}} }} }}).then(() => console.log(v._trainByHand));"""
+    out = subprocess.run([node, "-e", src], capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) is by_hand
+
+
+def test_visit_says_whether_the_detector_has_looked(monkeypatch):
+    ids, _ = mixed_visit("coscan", "Blue Jay", "Squirrel", n_main=2, n_other=0)
+    c = TestClient(main.app)
+
+    def scanned():
+        return [f["scanned"] for f in c.get("/api/visits/coscan").json()["frames"]]
+    with main.db.tx() as t:
+        t.execute("DELETE FROM embeddings WHERE frame_id=?", (ids[0],))
+        t.execute("UPDATE visits SET quiet=0 WHERE trace_id='coscan'")
+    monkeypatch.setattr(main.embed_worker, "detector", object())
+    assert sorted(scanned()) == [False, True]
+    main.db.set_visit("coscan", quiet=1)               # nothing moved: the detector looked when it was collected
+    assert scanned() == [True, True]
+    monkeypatch.setattr(main.embed_worker, "detector", None)
+    assert scanned() == [False, False]

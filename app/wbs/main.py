@@ -468,10 +468,13 @@ def visit_uncertain(trace_id: str, index: dict[str, str]) -> bool:
 
 def visit_json(v, index: dict[str, str]) -> dict[str, Any]:
     frames = [dict(f) for f in db.q("""SELECT f.*, d.source det_source, d.label det_label, d.score det_score,
-                                              d.x1, d.y1, d.x2, d.y2 FROM frames f
+                                              d.x1, d.y1, d.x2, d.y2, e.frame_id IS NOT NULL embedded FROM frames f
                                        LEFT JOIN detections d ON d.frame_id=f.id
+                                       LEFT JOIN embeddings e ON e.frame_id=f.id
                                        WHERE f.trace_id=? AND f.rejected=0 ORDER BY f.kind DESC, f.t""",
                                     v["trace_id"])]
+    for f in frames:    # the detector has looked at it, box or not: when it was embedded, or (quiet) when it was collected
+        f["scanned"] = embed_worker.detector is not None and bool(f.pop("embedded") or v["quiet"])
     active = {f["id"] for f in frames}
     sugg = [dict(s) for s in db.q("SELECT * FROM suggestions WHERE trace_id=? ORDER BY id", v["trace_id"])
             if s["frame_id"] is None or s["frame_id"] in active]
