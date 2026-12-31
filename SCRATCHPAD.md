@@ -5,6 +5,12 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-31: Visits without a yellow box start as Count only
+
+**Changed:** `dev/unboxed-count-only`. In Review, a visit named as a bird, squirrel or chipmunk without a yellow box in any frame now starts with Count only ticked, also for Confirm all. I can untick it. Empty, Person, Other animal and saved labels stay as they were.
+**Checked:** 486 tests pass, and I tried the Review page with made-up visits. Merged into edge as PR 123. Not watched on a station yet.
+**Next:** watch whether some species get too few new training pictures.
+
 ## 2026-12-31: Birds in visits called Empty
 
 **Changed:** `dev/birds-called-empty`. A clip that seems empty is now checked frame by frame. The clearest moment where something is in view is added to the visit, which usually becomes Uncertain and waits in To review. Confirm all skips it, and only that frame starts ticked. A clip that gets longer later is checked again.
