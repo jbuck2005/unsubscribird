@@ -20,6 +20,9 @@
   that shows an animal, or something the model can't name, the visit is usually Uncertain and waits in To review. Only visits
   that seem empty take the extra time. When Home Assistant gets a longer version of the clip later, it is checked
   again. Visits already here stay as they are.
+* **Review: a visit without a yellow box starts as Count only.** When a visit is named as a bird, squirrel or chipmunk but
+  the detector boxed none in any frame, confirming it (also with Confirm all) counts it and leaves its frames out of
+  training. Untick Count only when the pictures are good. Labels you already saved don't change.
 * Home page: after "Wrong bird?" the thank-you note says somebody will check the bird, not a grown-up.
 * Review: LM Studio's notes no longer look struck through, and the buttons on a frame stay on the picture.
 

@@ -35,7 +35,8 @@
 <p class="hint qhint">Correct any visits that are wrong, then <b>Confirm all</b> saves the visits so far with their current species.
 More load as you scroll down, and those count once they have been on screen.
 Only confirmed visits become training data. Frames with a ✓ are used, and only frames where the detector boxed a bird (yellow box) start ticked; click a frame to include or exclude it, ↻ to swap a blurry frame for a sharper one from the clip, ◀ ▶ to move a frame 1 s back or forward (Shift+click: 0.2 s), <b>🎞 Pick a frame from the clip</b> to step through the clip and add the exact frame on screen, or 🏷 when a frame shows another species (a squirrel in a chickadee visit).
-Tick <b>Count only</b> when the bird is too hidden or blurry to learn from: it still counts, but trains nothing.</p>
+Tick <b>Count only</b> when the bird is too hidden or blurry to learn from: it still counts, but trains nothing.
+It starts ticked when no frame has a yellow box; untick it if the pictures are good.</p>
 <div id="visits"></div>
 <div class="pager"><span id="more-msg" class="msg" role="status"></span> <button id="more" hidden>Load more</button></div>
 {% endblock %}

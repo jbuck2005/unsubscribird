@@ -154,6 +154,7 @@ table.cm .cm-cell:hover, table.cm .cm-cell:focus-visible, table.cm .cm-cell.on {
   user-select: none; white-space: nowrap; }
 .actions .countonly input { min-width: 0; width: 18px; height: 18px; margin: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
 .visit.notrain .countonly { color: var(--text); font-weight: 600; }
+.countonly .nobox { color: var(--muted); font-weight: 400; }
 /* Count only: the ticks still say which frames show the bird, but greyed, since none of them will train. */
 .visit.notrain .frame.in { border-color: var(--line); border-style: dashed; }
 .visit.notrain .frame .tick { background: rgba(0,0,0,.55); }
