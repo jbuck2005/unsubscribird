@@ -87,7 +87,7 @@ const Review = {
   },
 
   async counts() {
-    for (const q of ["removal", "review", "uncertain", "disagree", "check", "flagged", "waiting", "filed", "labelled", "failed", "excluded"]) {
+    for (const q of ["removal", "review", "uncertain", "disagree", "check", "flagged", "waiting", "filed", "auto", "labelled", "failed", "excluded"]) {
       const r = await api(`/api/visits?queue=${q}&limit=0${this.only()}`);
       $(`[data-count="${q}"]`).textContent = r.total;
       if (q === "removal") $('[data-q="removal"]').hidden = !r.total && this.queue !== q;
@@ -103,6 +103,7 @@ const Review = {
       : q === "removal" ? "Visits someone on the portal flagged for removal, for example because a person is in the picture. They are <b>hidden already</b>, on the portal and on the pages without a login. <b>Keep it off</b> makes that final and changes nothing else here; <b>Show it again</b> puts it back. <b>Human</b> and <b>Exclude</b> keep it off too."
       : q === "excluded" ? "Visits kept out of counts, eBird and training. <b>Restore</b> puts one back."
       : q === "filed" ? "Visits every signal calls Empty: nothing moved (or LM Studio saw nothing), the detector boxed nothing and the trained model agrees. They count as Empty but don't train, and their clips are deleted like confirmed Empty ones. Each morning a few of the day before come back to <b>To review</b> as training negatives. <b>Back to review</b> if one isn't empty, or <b>Confirm all</b> to make the ones so far training data."
+      : q === "auto" ? "Visits confirmed without you: the trained model was sure, LM Studio named the same species, and the detector boxed an animal. They count as that species but aren't training data, and nobody has looked at them yet. Wrong? Type the right species and <b>Confirm</b>, or <b>Back to review</b>. <b>Confirm all</b> makes the ones so far your own labels. Each morning a few of the day before come back to <b>To review</b> as a spot check. Turn it off or change how sure the model must be on the Settings page."
       : q === "disagree" ? "Visits to review where the trained model and LM Studio name different things, newest first. Each card starts on LM Studio's answer, so check the frames before you confirm. These are also in <b>To review</b>; a squirrel and a bird in one clip often lands here. <b>Confirm all</b> skips them: confirm each with Enter (or change the card first)."
       : "Correct any visits that are wrong, then <b>Confirm all</b> saves the visits so far with their current species. More load as you scroll down, and those count once they have been on screen. Only confirmed visits become training data. Frames with a ✓ are used, and only frames where the detector boxed a bird (yellow box) start ticked; click a frame to include or exclude it, ↻ to swap a blurry frame for a sharper one from the clip, ◀ ▶ to move a frame 1 s back or forward (Shift+click: 0.2 s), <b>🎞 Pick a frame from the clip</b> to step through the clip and add the exact frame on screen, or 🏷 when a frame shows another species (a squirrel in a chickadee visit). Tick <b>Count only</b> when the bird is too hidden or blurry to learn from: it still counts, but trains nothing. It starts ticked when no frame has a yellow box; untick it if the pictures are good.";
     $$("#queues button").forEach((b) => b.classList.toggle("on", b.dataset.q === q));
@@ -279,6 +280,8 @@ const Review = {
         ${v.quiet ? '<span class="chip alt" title="The frame picker saw no movement in the clip, so LM Studio was skipped">nothing moved</span>' : ""}
         ${v.triage === "sample" && !v.label ? '<span class="chip alt" title="A filed Empty visit picked back for review as a training negative, from a time of day with few confirmed Empty visits">Empty sample</span>' : ""}
         ${v.triage === "filed" && !v.label ? '<span class="chip alt" title="Every signal called this visit Empty, so it skipped To review">filed Empty</span>' : ""}
+        ${v.triage === "auto" && !v.label ? '<span class="chip alt" title="The trained model and LM Studio both named this species, so it skipped To review. Not training data unless you confirm it.">auto-confirmed</span>' : ""}
+        ${v.triage === "spot" && !v.label ? '<span class="chip alt" title="An auto-confirmed visit picked back for review, to see how often that is right">spot check</span>' : ""}
         ${v.error ? `<span class="meta err">${esc(v.error)}</span>` : ""}
         ${v.label ? `<span class="chip label">✓ ${esc(v.label.species)}${(v.label.also || []).length ? " + " + esc(v.label.also.join(", ")) : ""}</span>` : ""}
         ${v.label && isPrivate(v.label.species, v.label.also) ? '<span class="chip alt" title="A person is in this visit: it is never shown without a login or sent to a portal">🔒 private</span>' : ""}
@@ -314,7 +317,7 @@ const Review = {
         <button class="btn" data-a="Squirrel">Squirrel (s)</button>
         <button class="btn" data-a="Person" title="Saved at once as Person: never shown without a login or sent to a portal, and its clip is deleted like an Empty one">Human (h)</button>
         ${v.label ? '<button class="btn" data-a="unlabel">Remove label</button>' : ""}
-        ${v.triage === "filed" && !v.label ? '<button class="btn" data-a="unfile" title="Not empty, or worth a look: put it in To review">Back to review</button>' : ""}
+        ${(v.triage === "filed" || v.triage === "auto") && !v.label ? '<button class="btn" data-a="unfile" title="Worth a look: put it in To review">Back to review</button>' : ""}
         ${v.label && v.check ? '<button class="btn" data-a="keep" title="Your label is right (c)">Keep ✓ (c)</button>' : ""}
         <button class="btn" data-a="${v.excluded ? "restore" : "exclude"}" title="${v.excluded ? "Use this visit again" : "Not a real visit: keep it out of counts, eBird and training"}">${v.excluded ? "Restore" : "Exclude"}</button>
         <span class="msg"></span>
@@ -901,6 +904,7 @@ async function statusPage() {
     ["MQTT", s.collector.mqtt, true], ["Clips fetched", s.collector.clips],
     ["LM Studio", s.prelabel.lmstudio, true], ["Seconds per frame", s.prelabel.seconds_per_frame ?? "–"],
     ["Empty visits filed", s.triage.on ? `${s.triage.filed} (${s.triage.per_day} a day back to review)` : "off", true],
+    ["Auto-confirmed", s.triage.auto.on ? `${s.triage.auto.confirmed}` + (s.triage.auto.spots_checked ? ` (spot checks: ${s.triage.auto.spots_right} of ${s.triage.auto.spots_checked} right)` : "") : "off", true],
     ["Empty clips deleted", s.retention.empty_clip_days ? `${s.retention.clips_removed} (after ${s.retention.empty_clip_days} days)` : "off", true],
     ...(s.portal ? [["Portal", `${s.portal.state}, ${s.portal.sent} sent` + (s.portal.waiting ? `, ${s.portal.waiting} waiting` : ""), true]] : []),
     ["NAS free", s.disk ? `${s.disk.free_gb} GB` : "–"],

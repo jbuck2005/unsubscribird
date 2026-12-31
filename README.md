@@ -199,6 +199,16 @@ don't give either one's broker login to someone who shouldn't see the other feed
   confirmed Empty visits in the last two weeks first, and in each the clip that moved most. **Back to review**
   returns any filed visit for good. `UNSUB_EMPTY_AUTO_FILE=false` (also on the Settings page) turns it off and
   puts every filed visit back. `visits.triage` records it.
+* **Sure visits confirm themselves.** A visit goes to the **Auto-confirmed** queue instead of To review when the
+  trained model names it at 95 % or more, LM Studio names the same species, the detector boxed an animal, the species
+  has at least 10 confirmed training visits, there is no sign of a second species, the lens was clear and nobody
+  flagged it. Without a trained model or LM Studio nothing is auto-confirmed. It counts as that species, as it did
+  before, but it isn't training data, and it isn't a confirmed visit for "Shown without a login", until you confirm it.
+  Each morning `UNSUB_AUTO_CONFIRM_REVIEW_PER_DAY` (default 2) of the previous day's come back to To review as a spot
+  check, the least sure first, and the Status page shows how many of those were right. **Back to review** returns
+  one for good. A visit that is flagged later, or that a new model names differently, returns by itself.
+  `UNSUB_AUTO_CONFIRM_MIN` sets how sure the model must be; `UNSUB_AUTO_CONFIRM=false` turns it off and puts them all
+  back (both also on the Settings page). `visits.triage` records it.
 * **Empty clips don't pile up.** Once a visit you confirmed as Empty, or a filed Empty visit, is
   `UNSUB_EMPTY_CLIP_DAYS` old (default 14, 0 = keep forever; also on the Settings page), its clip is deleted.
   Frames, thumbnails and the label stay, so training is unaffected. Excluded visits, and labels changed or visits

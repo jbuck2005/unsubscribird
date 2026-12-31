@@ -17,7 +17,7 @@ over the day: light and shadows change an empty feeder most, so the 3-hour block
 visits in the last two weeks go first, and within a block the clip with the most movement (the hardest negative).
 
 visits.triage: NULL = not filed, 'filed', 'sample' (picked back for review) or 'kept' (a person sent it back;
-never filed again). visits.triaged = when. Turning the setting off sends every unconfirmed filed visit back.
+never filed again); 'auto' and 'spot' are autoconfirm.py's, which runs in the same pass. visits.triaged = when. Turning the setting off sends every unconfirmed filed visit back.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ import threading
 import time
 from collections import defaultdict
 
-from . import birds
+from . import autoconfirm, birds
 from .prelabel import consensus
 
 LOG = logging.getLogger("unsub.triage")
@@ -151,9 +151,22 @@ def run_pass(settings, db, now: float | None = None) -> dict:
     return {"filed": filed, "sampled": sample_day(db, settings.empty_review_per_day, now), "unfiled": 0}
 
 
+def confirm_pass(settings, db, recognizer, now: float | None = None, everything: bool = False) -> dict:
+    """The same for visits every signal gives the same name (autoconfirm.py)."""
+    if not settings.auto_confirm:
+        return {"confirmed": 0, "spots": 0, "returned": autoconfirm.undo_all(db)}
+    now = now or time.time()
+    end = day_start(now)
+    returned = autoconfirm.take_back(db, recognizer, settings.auto_confirm_min, everything)
+    confirmed = autoconfirm.confirm_sure(db, recognizer, settings.auto_confirm_min)
+    spots = autoconfirm.spot_check(db, settings.auto_confirm_review_per_day, day_start(end - DAY / 2), end, now)
+    return {"confirmed": confirmed, "spots": spots, "returned": returned}
+
+
 class Triage:
-    def __init__(self, settings, db) -> None:
-        self.s, self.db = settings, db
+    def __init__(self, settings, db, recognizer) -> None:
+        self.s, self.db, self.recognizer = settings, db, recognizer
+        self._limit: float | None = None      # auto_confirm_min at the last pass
         self.stop = threading.Event()
         self.last: dict | None = None
 
@@ -162,7 +175,8 @@ class Triage:
                    LEFT JOIN labels l USING(trace_id) WHERE v.triage IS NOT NULL AND l.trace_id IS NULL
                    AND v.excluded=0 GROUP BY v.triage""")}
         return {"on": self.s.empty_auto_file, "per_day": self.s.empty_review_per_day,
-                "filed": rows.get("filed", 0), "samples_to_review": rows.get("sample", 0), "last_pass": self.last}
+                "filed": rows.get("filed", 0), "samples_to_review": rows.get("sample", 0), "last_pass": self.last,
+                "auto": autoconfirm.stats(self.s, self.db)}
 
     def start(self) -> None:
         def loop():
@@ -171,5 +185,12 @@ class Triage:
                     self.last = run_pass(self.s, self.db)
                 except Exception:
                     LOG.exception("Empty triage pass failed")
+                try:
+                    limit = self.s.auto_confirm_min
+                    self.last = {**(self.last or {}), **confirm_pass(self.s, self.db, self.recognizer,
+                                                                     everything=limit != self._limit)}
+                    self._limit = limit
+                except Exception:
+                    LOG.exception("Auto-confirm pass failed")
                 self.stop.wait(INTERVAL_S)
         threading.Thread(target=loop, name="triage", daemon=True).start()
