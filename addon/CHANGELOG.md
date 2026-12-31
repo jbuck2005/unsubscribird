@@ -15,6 +15,11 @@
   as Uncertain. For every model, an unboxed frame LM Studio calls empty no longer adds a species.
 * **A short bird visit is no longer called Empty** when the trained model and LM Studio name different birds in the one
   frame that shows it. It is Uncertain, with the model's bird as the guess.
+* **Birds that stay for less than a second are found.** Before a visit counts as Empty, the station now looks at every
+  frame of its clip, not two a second, and the clearest moment where something is in view becomes a frame of its own. If
+  that shows an animal, or something the model can't name, the visit is usually Uncertain and waits in To review. Only visits
+  that seem empty take the extra time. When Home Assistant gets a longer version of the clip later, it is checked
+  again. Visits already here stay as they are.
 * Home page: after "Wrong bird?" the thank-you note says somebody will check the bird, not a grown-up.
 * Review: LM Studio's notes no longer look struck through, and the buttons on a frame stay on the picture.
 

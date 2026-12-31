@@ -175,7 +175,7 @@ class EmbedWorker:
 
     def __init__(self, settings: Settings, db: DB, embedder: Embedder, predictor=None, detector=None) -> None:
         self.s, self.db, self.embedder, self.detector = settings, db, embedder, detector
-        self.predictor = predictor          # callable(trace_id) -> None, set by the trainer
+        self.predictor = predictor          # callable(trace_id, new) -> None, set by the trainer
         self.stop = threading.Event()
         self.stats: dict[str, Any] = {"embedded": 0, "seconds_per_frame": None, "last_error": "", "state": "idle",
                                       "skipped": 0}
@@ -290,4 +290,4 @@ class EmbedWorker:
             c.execute("DELETE FROM suggestions WHERE trace_id=? AND source='bioclip'", (trace_id,))
         self.db.add_suggestion(trace_id, None, "bioclip", EMBEDDER, result, "")
         if self.predictor:
-            self.predictor(trace_id)
+            self.predictor(trace_id, True)

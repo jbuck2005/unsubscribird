@@ -152,6 +152,9 @@ const Review = {
       const boxed = v.frames.filter(birdBoxed).map((f) => f.id);
       if (boxed.length) return boxed;
     }
+    // Seemed empty but for a moment: only that frame shows the animal, the others are of an empty feeder.
+    const brief = v.frames.filter((f) => f.brief > 0).map((f) => f.id);
+    if (!isEmpty && brief.length) return brief;
     const byFrame = Object.fromEntries(v.suggestions.filter((s) => s.frame_id).map((s) => [s.frame_id, s]));
     const chosen = v.frames.filter((f) => {
       const s = byFrame[f.id];
@@ -167,6 +170,7 @@ const Review = {
   // together, as Home Assistant gets it), then LM Studio's consensus, what Home Assistant was told, the trained
   // model and BioCLIP. Only names in the species list, so Confirm all never saves free text.
   bestGuess(v) {
+    if (v.glimpse && !v.best) return "";      // something was there, but not what: a person has to say
     const known = new Map(this.species.map((s) => [s.name.toLowerCase(), s.name]));
     const rec = v.rec_species === "Uncertain" ? v.rec_guess : v.rec_species;
     for (const name of [v.best?.species, v.consensus?.species, rec, v.model?.species, v.bioclip?.species]) {
@@ -256,6 +260,7 @@ const Review = {
         ${v.disagree && !v.label ? `<span class="chip unknown" title="The trained model and LM Studio name different things: look before confirming">⚠ disagree</span>` : ""}
         ${v.flagged ? `<span class="chip unknown" title="Someone pressed Wrong bird? on the home page. Saving a label answers it.">⚑ flagged${v.flag_note ? `: “${esc(v.flag_note)}”` : ""}</span>` : ""}
         ${v.lens ? '<span class="chip unknown" title="Much of this camera\'s usual view has lost its detail, as when snow or ice sticks to the lens. The station names no species then.">lens covered</span>' : ""}
+        ${v.glimpse ? '<span class="chip unknown" title="The clip seems empty, but frame by frame something was in view. The clearest moment is among the frames: look at it before confirming.">👀 there for a moment</span>' : ""}
         ${v.quiet ? '<span class="chip alt" title="The frame picker saw no movement in the clip, so LM Studio was skipped">nothing moved</span>' : ""}
         ${v.triage === "sample" && !v.label ? '<span class="chip alt" title="A filed Empty visit picked back for review as a training negative, from a time of day with few confirmed Empty visits">Empty sample</span>' : ""}
         ${v.triage === "filed" && !v.label ? '<span class="chip alt" title="Every signal called this visit Empty, so it skipped To review">filed Empty</span>' : ""}
@@ -550,7 +555,7 @@ const Review = {
   // The model and LM Studio disagree and nobody has touched the card: Confirm all would save LM Studio's guess
   // unseen, so it leaves these for one-by-one review (Enter). Changing the card on purpose releases it.
   // The same for a second species the station found: its frame tags become training data, so someone looks first.
-  held(v) { return (!!v.disagree || !!v.seen) && !v._edited; },
+  held(v) { return (!!v.disagree || !!v.seen || !!v.glimpse) && !v._edited; },
 
   // Labelled cards with changes (species, frames, frame tags) that only Update saves: Confirm all never does.
   unsaved() {
@@ -585,7 +590,7 @@ const Review = {
     const notes = [
       later && `${later} more than fit in one go: press Confirm all again for them`,
       unseen && `${unseen} left out: they loaded further down and haven't been on screen yet`,
-      held.length && `${held.length} skipped: the model and LM Studio disagree, or there is a second species (check each, then Enter)`,
+      held.length && `${held.length} skipped: the model and LM Studio disagree, there is a second species, or something was there only for a moment (check each, then Enter)`,
       skipped.length && `${skipped.length} skipped: no valid species`,
       unsaved.length && `${unsaved.length} already-labelled visit(s) have unsaved changes: press Update on each`,
     ].filter(Boolean);

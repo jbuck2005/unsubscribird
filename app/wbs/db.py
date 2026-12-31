@@ -127,6 +127,9 @@ class DB:
                 c.execute("ALTER TABLE frames ADD COLUMN rejected INTEGER NOT NULL DEFAULT 0")
             if "motion_box" not in cols:  # 0.9: where the frame changed (JSON [x1,y1,x2,y2] in 0..1)
                 c.execute("ALTER TABLE frames ADD COLUMN motion_box TEXT")
+            if "brief" not in cols:     # 0.33: found by a second look at a clip that seemed empty (secondlook.py):
+                # the share of the picture that was in front of the usual view, above 0
+                c.execute("ALTER TABLE frames ADD COLUMN brief REAL NOT NULL DEFAULT 0")
             c.execute("""CREATE TABLE IF NOT EXISTS detections (
                 frame_id INTEGER PRIMARY KEY REFERENCES frames(id) ON DELETE CASCADE,
                 source TEXT NOT NULL, label TEXT, score REAL,
@@ -180,6 +183,7 @@ class DB:
                              ("clip_bytes", "INTEGER"),   # 0.29: size of the clip as downloaded, before the cut
                              # 0.31: sure Empty visits kept out of To review (triage.py): filed, sample or kept
                              ("triage", "TEXT"), ("triaged", "REAL"),
+                             ("looked", "REAL"),      # 0.33: when the clip got its second look (secondlook.py)
                              ("lens", "INTEGER")):    # 1: snow or ice on the lens, 0: clear, NULL: can't tell (lens.py)
                 if col not in vcols:  # 0.5: live recognition result published to Home Assistant
                     c.execute(f"ALTER TABLE visits ADD COLUMN {col} {typ}")
