@@ -530,9 +530,11 @@ def feeder_counts(rows) -> list[dict[str, Any]]:
 def review_json(v, index: dict[str, str]) -> dict[str, Any]:
     """visit_json plus "best": the combined guess Home Assistant would get now (model and LM Studio together,
     see recognition.decide), worked out live for an unlabelled visit. When that is Uncertain, its likelier half.
+    "glimpse": it would be Empty, but a second look at the clip found something (secondlook.py).
     And "seen", when the frames show a second species: which one each frame shows, and the species besides best."""
     out = visit_json(v, index)
     best = seen = None
+    glimpse = False
     if not out["label"]:
         d = recognizer.decide_visit(v["trace_id"])[0]
         if v["lens"] and d["source"] in ("lens", "uncertain"):      # the names are guesses about a blur: leave them out
@@ -540,10 +542,12 @@ def review_json(v, index: dict[str, str]) -> dict[str, Any]:
         name = canonical(d["guess"] if d["source"] == "uncertain" else d["species"], index)
         if name:
             best = {"species": name, "source": d["source"], "confidence": d["confidence"]}
+        glimpse = d["source"] == "uncertain" and not v["lens"] and \
+            birds.brief_animal(birds.evidence(db, v["trace_id"], recognizer.canonical)) is not None
         others = [s for s in [*d["also"], *d["maybe"]] if s.lower() in index and s != name]
         if best and others:
             seen = birds.split(birds.evidence(db, v["trace_id"], recognizer.canonical), [name, *others], name)
-    return {**out, "best": best, "seen": seen}
+    return {**out, "best": best, "seen": seen, "glimpse": glimpse}
 
 
 # ---- pages ----------------------------------------------------------------------

@@ -20,6 +20,7 @@ from typing import Any
 
 import numpy as np
 
+from . import secondlook
 from .db import DB
 from .embed import EMBEDDER, EmbedWorker, frame_feature, from_blob, zero_shot
 
@@ -432,7 +433,9 @@ class Trainer:
                              ON CONFLICT(frame_id, n) DO UPDATE SET species=excluded.species,
                              confidence=excluded.confidence, model=excluded.model""", rows)
 
-    def predict_visit(self, trace_id: str) -> dict[str, Any] | None:
+    def predict_visit(self, trace_id: str, new: bool = False) -> dict[str, Any] | None:
+        """Save the model's answer for a visit. A `new` one that seems empty gets a second look at its clip first
+        (secondlook.py): when that adds a frame, the answer waits until the frame is embedded too."""
         row, bundle = self.active()
         if not row:
             return None
@@ -450,6 +453,12 @@ class Trainer:
             result = {"bird_present": classes[top] not in non_bird, "species": classes[top],
                       "confidence": round(float(p[top]), 3),
                       "notes": f"model v{row['id']}: " + ", ".join(f"{classes[i]} {p[i]:.0%}" for i in np.argsort(-p)[:3])}
+        if (new and result["species"] in (None, "Empty")
+                and self.db.one("""SELECT 1 FROM visits v LEFT JOIN labels l USING(trace_id) WHERE v.trace_id=?
+                                   AND v.rec_at IS NULL AND l.trace_id IS NULL""", trace_id)
+                and (found := secondlook.look(self.db, self.worker.s.image_dir, trace_id))
+                and not self.db.one("SELECT 1 FROM embeddings WHERE frame_id=?", found)):
+            return None
         with self.db.tx() as c:
             c.execute("DELETE FROM suggestions WHERE trace_id=? AND source='model'", (trace_id,))
         self.db.add_suggestion(trace_id, None, "model", f"v{row['id']}", result, "")

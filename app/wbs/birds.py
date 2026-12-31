@@ -30,6 +30,9 @@ class Rule:
     one: float = 0.995      # this sure in one frame, where the detector boxed an animal: suggested
     vlm: float = 0.8        # LM Studio at least this sure, to count at all
     vlm_new: int = 2        # frames LM Studio must name a species in that the model hasn't learned: suggested
+    change: float = 0.0035  # a second look's frame with this share of the picture changed shows something, whatever...
+    empty: float = 0.9      # ...the model says. Below it, the model may call it empty when it is this sure,
+    box: float = 0.3        # and the detector isn't this sure of an animal
     frame: float = 0.5      # once a species is in the visit, the model this sure makes a frame its
 
 
@@ -56,7 +59,8 @@ def evidence(db, trace_id: str, canonical: Callable[[str | None], str | None] = 
     says = {fid: canonical(named(r)) for fid, r in vlm.items()}
     knows_empty = {f"v{m['id']}": "Empty" in json.loads(m["classes"]) for m in db.q("SELECT id, classes FROM models")}
     out = []
-    for r in db.q("""SELECT b.*, CASE WHEN b.n=0 THEN d.source ELSE b.source END box
+    for r in db.q("""SELECT b.*, CASE WHEN b.n=0 THEN d.source ELSE b.source END box,
+                            CASE WHEN b.n=0 THEN d.score ELSE b.score END box_score, f.brief
                      FROM frame_birds b JOIN frames f ON f.id=b.frame_id
                      LEFT JOIN detections d ON d.frame_id=b.frame_id
                      WHERE f.trace_id=? AND b.species IS NOT NULL ORDER BY b.frame_id, b.n""", trace_id):
@@ -65,7 +69,7 @@ def evidence(db, trace_id: str, canonical: Callable[[str | None], str | None] = 
                                                                vlm.get(f), says.get(f))):
             continue
         out.append({"frame": f, "n": r["n"], "by": "model", "species": r["species"], "confidence": r["confidence"] or 0,
-                    "boxed": r["box"] == "owlvit"})
+                    "boxed": r["box"] == "owlvit", "brief": r["brief"], "score": r["box_score"] or 0})
     out += [{"frame": fid, "n": 0, "by": "vlm", "species": says[fid], "confidence": r["confidence"] or 0,
              "boxed": False} for fid, r in vlm.items() if fid in use]
     return out
@@ -116,12 +120,26 @@ def clear_animal(rows: list[dict[str, Any]], rule: Rule = RULE) -> tuple[str, fl
     return max(sure)[::-1] if sure else None
 
 
-def add_others(d: dict[str, Any], seen: dict[str, dict[str, Any]],
-               clear: tuple[str, float] | None = None) -> dict[str, Any]:
+def brief_animal(rows: list[dict[str, Any]], rule: Rule = RULE) -> tuple[str | None, float | None] | None:
+    """What a second look at the clip found (secondlook.py): (species, confidence), (None, None) for something that can't
+    be named, or None for nothing. It shows a bird that was there for a moment, often only a wing or a blur. The model
+    learned Empty from whole empty feeders and calls many of those Empty too, so a big enough change is enough."""
+    mine = [r for r in rows if r.get("brief") and r["by"] == "model"]
+    named = [(r["confidence"], r["species"]) for r in mine if r["species"] not in NEVER and r["confidence"] >= rule.frame]
+    if named:
+        return max(named)[::-1]
+    doubt = any(r["brief"] >= rule.change or r["species"] != "Empty" or r["confidence"] < rule.empty
+                or (r["boxed"] and r["score"] >= rule.box) for r in mine)
+    return (None, None) if doubt else None
+
+
+def add_others(d: dict[str, Any], seen: dict[str, dict[str, Any]], clear: tuple[str, float] | None = None,
+               brief: tuple[str | None, float | None] | None = None) -> dict[str, Any]:
     """The visit's decision with "also" (other species that count) and "maybe" (others to suggest in Review).
     Frames that show different things average out to Uncertain, or to Empty when the bird was only there briefly: then
     the species seen best names the visit, or is its guess when it was clear in one frame only. A visit with a clear
-    animal (clear_animal) is never the model's Empty: three empty frames outvote a bird that was there for one."""
+    animal (clear_animal) is never the model's Empty: three empty frames outvote a bird that was there for one. Nor is one Empty
+    where a second look found something (brief_animal), whoever said so."""
     if seen and (d["source"] == "uncertain" or (d["species"] == "Empty" and d["source"] == "model")):
         lead = max(sorted(seen), key=lambda s: (seen[s]["sure"], seen[s]["frames"], seen[s]["confidence"]))
         conf = round(seen[lead]["confidence"], 3)
@@ -131,6 +149,8 @@ def add_others(d: dict[str, Any], seen: dict[str, dict[str, Any]],
             d = {"species": "Uncertain", "source": "uncertain", "confidence": conf, "guess": lead}
     if clear and d["species"] == "Empty" and d["source"] == "model":
         d = {"species": "Uncertain", "source": "uncertain", "confidence": round(clear[1], 3), "guess": clear[0]}
+    if brief and "Empty" in (d["species"], d["guess"]):
+        d = {"species": "Uncertain", "source": "uncertain", "confidence": brief[1], "guess": brief[0]}
     main = d["guess"] if d["source"] == "uncertain" else d["species"]
     others = sorted(s for s in seen if s != main) if main and main != "Empty" else []
     count = [s for s in others if seen[s]["sure"] and d["source"] != "uncertain"]

@@ -183,6 +183,9 @@ don't give either one's broker login to someone who shouldn't see the other feed
   bird, type its name. Empty stays Empty. There is nothing to set up: a camera is judged after its first 10 clips, and
   the station keeps 160 numbers per camera for this, no pictures. A patch only along the bottom isn't noticed, since
   snow piled in the feeder looks the same. Home Assistant gets `lens_covered` on *Last visit*. `visits.lens` records it.
+* **A second look before Empty.** Birds often stay for less than a second, between the moments the frame picker looks
+  at. A clip that seems empty is checked again frame by frame, and if something was in view, that moment is added to
+  the visit's frames. The visit is then usually Uncertain, with the bird as the guess if the model can name it.
 * **Sure Empty visits skip review.** A visit goes to the **Filed Empty** queue instead of To review when every
   signal agrees it is empty: nothing moved (or LM Studio saw nothing in any frame), the detector boxed nothing,
   the trained model (if one is active) says Empty at 90 % or more, and nobody flagged it. It still counts as Empty,

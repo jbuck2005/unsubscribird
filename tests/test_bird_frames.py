@@ -85,3 +85,9 @@ def test_human_button_uses_the_private_label():
 def test_review_help_mentions_the_yellow_box():
     html = (APP / "templates" / "review.html").read_text()
     assert "yellow box" in html and "yellow box" in JS
+
+
+def test_a_bird_there_for_a_moment_ticks_only_its_frame():
+    v = visit([{**frame(1), "brief": 0}, {**frame(2, "motion"), "brief": 0.05}])
+    assert run_default(v, "Blue Jay") == run_default(v, "Squirrel") == run_default(v, "") == [2]
+    assert run_default(v, "Empty") == [1, 2]

@@ -23,7 +23,7 @@ import requests
 
 from . import feeders
 from . import frames as framelib
-from . import lens
+from . import lens, secondlook
 from .config import Settings
 from .db import DB
 
@@ -372,9 +372,33 @@ class Collector:
         with self.db.tx() as c:
             c.execute(f"UPDATE frames SET rejected=0 WHERE id IN ({','.join('?' * len(new_ids))})", new_ids)
             c.execute(f"""UPDATE frames SET rejected=1 WHERE trace_id=? AND kind='clip'
-                          AND id NOT IN ({','.join('?' * len(new_ids))})""", (trace, *new_ids))
+                          AND brief=0 AND id NOT IN ({','.join('?' * len(new_ids))})""", (trace, *new_ids))
         self.db.set_visit(trace, activity=info.get("activity"))
         self.check_lens(trace, info, learn=False)      # the shorter clip was already counted
+        self.look_again(trace)
+
+    def look_again(self, trace: str) -> None:
+        """The clip is longer now. A visit that seemed empty gets its second look again (secondlook.py), and when that
+        finds something new it goes back to the model, LM Studio and recognition, out of the filed ones."""
+        v = self.db.one("SELECT quiet FROM visits WHERE trace_id=?", trace)
+        model = self.db.one("SELECT species FROM suggestions WHERE trace_id=? AND source='model' ORDER BY id DESC", trace)
+        known = {r["id"] for r in self.db.q("SELECT id FROM frames WHERE trace_id=? AND brief>0", trace)}
+        self.db.set_visit(trace, looked=None)       # without an answer yet, the model's own turn does it
+        if not (v["quiet"] or (model and model["species"] in (None, "Empty"))):
+            return
+        if secondlook.look(self.db, self.s.image_dir, trace) in {None, *known}:
+            return
+        with self.db.tx() as c:
+            # Unless somebody confirmed it meanwhile. Looked at after it was recognised: Recognizer.run_once refreshes it.
+            if not c.execute("""UPDATE visits SET quiet=0, status='frames', triage=NULL, looked=? WHERE trace_id=?
+                                AND NOT EXISTS (SELECT 1 FROM labels l WHERE l.trace_id=visits.trace_id)""",
+                             (time.time(), trace)).rowcount:
+                return
+            c.execute("DELETE FROM suggestions WHERE trace_id=? AND source='motion'", (trace,))
+            # The model answers again once the new frames are embedded; when they all are, its answer stands.
+            c.execute("""DELETE FROM suggestions WHERE trace_id=? AND source='model' AND EXISTS (
+                         SELECT 1 FROM frames f LEFT JOIN embeddings e ON e.frame_id=f.id
+                         WHERE f.trace_id=suggestions.trace_id AND f.rejected=0 AND e.frame_id IS NULL)""", (trace,))
 
     def refetch_recent(self, hours: float, min_age_s: float = 0) -> dict:
         """Check every visit with a clip from the last `hours` hours; returns counts per outcome."""
@@ -439,6 +463,8 @@ class Collector:
             if quiet and (seen := self.still_animal(trace)):
                 LOG.info("Visit %s: little movement (activity %.3f) but OWL-ViT sees a %s (%.2f)",
                          trace, activity, seen["label"], seen["score"])
+                self.db.set_visit(trace, clip=rel(self.s, clip), status="frames", error=None, activity=activity)
+            elif quiet and secondlook.look(self.db, self.s.image_dir, trace):
                 self.db.set_visit(trace, clip=rel(self.s, clip), status="frames", error=None, activity=activity)
             elif quiet:
                 # Nothing moved: skip LM Studio (and features until confirmed); suggest Empty for one-key review.

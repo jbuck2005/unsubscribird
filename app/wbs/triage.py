@@ -8,7 +8,7 @@ A visit is filed only when all of these agree (see sure_empty):
 - the frame picker saw nothing move, or LM Studio called every frame empty (and at least SURE_VLM sure);
 - the trained model, when one is active and ran, says Empty at SURE_MODEL or more (with an active model, a visit
   where something moved waits for the model's answer);
-- the detector (OWL-ViT) boxed nothing in any frame;
+- the detector (OWL-ViT) boxed nothing in any frame, and a second look at the clip found nothing (secondlook.py);
 - nobody flagged the visit.
 Anything else stays in To review: those doubtful empties are the hard negatives worth a person's look.
 
@@ -27,6 +27,7 @@ import threading
 import time
 from collections import defaultdict
 
+from . import birds
 from .prelabel import consensus
 
 LOG = logging.getLogger("unsub.triage")
@@ -60,6 +61,8 @@ def sure_empty(db, v, has_model: bool) -> bool:
                                   v["trace_id"]) if s["frame_id"] is None or s["frame_id"] in active]
     cons = consensus(sugg)
     if not cons or cons["species"].strip().lower() != "empty":
+        return False
+    if birds.brief_animal(birds.evidence(db, v["trace_id"])):      # a second look at the clip found something
         return False
     if not v["quiet"] and (cons["confidence"] or 0) < SURE_VLM:
         return False

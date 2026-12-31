@@ -254,7 +254,8 @@ class Recognizer:
         classes = json.loads(row["classes"]) if row else None
         d = decide(model, vlm, self.s.ha_model_confidence, self.s.ha_vlm_confidence, classes)
         rows = birds.evidence(self.db, trace_id, self.canonical)
-        d = birds.add_others(d, birds.species_seen(rows, classes), birds.clear_animal(rows))
+        d = birds.add_others(d, birds.species_seen(rows, classes), birds.clear_animal(rows),
+                             birds.brief_animal(rows))
         return (nameless(d) if v and v["lens"] else d), model, vlm
 
     def inputs(self, trace_id: str) -> tuple[dict | None, dict | None]:
@@ -290,6 +291,13 @@ class Recognizer:
         for v in rows:
             if self.ready(v, has_model):
                 self.recognize(v)
+                n += 1
+        # A longer clip was looked at again after its visit was recognised (Collector.look_again): correct what is stored,
+        # whatever its age, without announcing it a second time.
+        for v in self.db.q("SELECT * FROM visits WHERE looked > rec_at AND status IN ('frames','prelabelled')"):
+            if self.ready(v, has_model):
+                self.db.set_visit(v["trace_id"], rec_at=time.time())
+                self.refresh(v["trace_id"])
                 n += 1
         return n
 
