@@ -5,6 +5,14 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2026-12-31: Auto-confirm high-confidence visits
+
+- I was confirming a lot of visits the station already had right, so sure ones now skip To review and go to a new Auto-confirmed queue.
+- Sure means: model at 95 % or more, LM Studio agrees, the detector boxed an animal, the species has 10 training visits, and no second species, covered lens or flag.
+- They count, but they save no label: no training on them, and they aren't "confirmed" for what shows without a login. Two a day come back as a spot check.
+- Status: merged into edge as PR 125, tested with made-up visits only.
+- Next: watch the first days on edge, and see how many spot checks were right.
+
 ## 2026-12-31: Flag portal images for removal
 
 **Changed:** `dev/portal-flag-removal`. Remove on the portal is now "Flag for removal", with an optional note. The visit is hidden at once on the portal and on the station's pages without a login, and it comes first in Review, in a red Removal tab. I decide there: Keep it off or Show it again.
