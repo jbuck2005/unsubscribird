@@ -282,8 +282,10 @@ curl -s -o /dev/null -w '%{http_code}\n' 'https://birds.example.org/login?x=%3Cs
   from the app after the password. Eight recovery codes help when the phone is lost. Only an admin has to use it.
   Viewers can change their password there too.
 * **Wrong bird?** marks the visit on the station's Review page, with their note.
-* **Remove** deletes a visit from the portal for everybody, for example when a person is in the picture. The station
-  keeps its own copy and doesn't send that visit again.
+* **🚫 Flag for removal** hides a visit from everybody at once, for example when a person is in the picture. Its picture
+  and clip are deleted from the portal. The station keeps its own copy, hides it on its pages without a login too, and
+  shows it first on its Review page, with the viewer's note. There, **Keep it off** makes it final and **Show it again**
+  sends it back. That needs a station newer than 0.32.0; with an older one the visit stays off the portal and nobody is asked.
 
 ## Looking after it
 
@@ -379,6 +381,6 @@ In a checkout, set `COMPOSE_FILE=compose.yaml:compose.build.yaml` in `portal/.en
   next pass, within a minute or so, together with its picture in the collection book.
 * An admin types their password to open the People page, which closes after 15 minutes. Admins can only be made, reset
   and removed on the server.
-* A viewer can remove at most 20 visits an hour, and choose 60 pictures.
+* A viewer can flag at most 20 visits an hour for removal, and choose 60 pictures.
 * The site has the station's name, on the sign-in page too. Set `PORTAL_NAME` in `.env` for another one.
 * The firewall is a second line of defence. Keeping the server and this portal up to date matters more.

@@ -608,14 +608,15 @@ def wrong(request: Request, visit: Visit, body: Note):
 
 
 @app.post("/api/visits/{visit}/remove")
-def remove(request: Request, visit: Visit):
-    """Delete a visit from the portal for good, at once. The station is told, and keeps its own copy."""
+def remove(request: Request, visit: Visit, body: Note):
+    """Flag a visit for removal. Its files go at once, and this id for good. The station keeps its own copy, and
+    whoever runs it decides in Review: if it may show after all, the station sends it again under a new id."""
     if not store.one("SELECT 1 FROM visits WHERE id=?", visit):
         raise HTTPException(404)
     if by_remove.take(str(request.state.viewer["id"])) is None:
         raise HTTPException(429, "too many at once, try again later")
     store.drop_visit(visit, for_good=True)
-    store.feedback(visit, "remove")
+    store.feedback(visit, "remove", " ".join(body.note.split()))
     store.unbook(visit)
     return {"ok": True}
 

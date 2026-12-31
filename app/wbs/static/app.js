@@ -79,15 +79,18 @@ const Review = {
     pick.innerHTML = feederOptions(feeders, this.feeder);
     pick.addEventListener("change", () => { this.feeder = pick.value; this.load(); this.counts(); });
     sure.hidden = false;
-    await this.load();
+    const { total } = await api("/api/visits?queue=removal&limit=0");
+    if (total) this.switchQueue("removal");      // these come first
+    else await this.load();
     this.counts();
     setInterval(() => this.counts(), 30000);
   },
 
   async counts() {
-    for (const q of ["review", "uncertain", "disagree", "check", "flagged", "waiting", "filed", "labelled", "failed", "excluded"]) {
+    for (const q of ["removal", "review", "uncertain", "disagree", "check", "flagged", "waiting", "filed", "labelled", "failed", "excluded"]) {
       const r = await api(`/api/visits?queue=${q}&limit=0${this.only()}`);
       $(`[data-count="${q}"]`).textContent = r.total;
+      if (q === "removal") $('[data-q="removal"]').hidden = !r.total && this.queue !== q;
     }
   },
 
@@ -97,6 +100,7 @@ const Review = {
     this.queue = q;
     $(".hint").innerHTML = q === "check"
       ? "Confirmed visits the latest model doubts, most doubtful first. It checked each one <b>without having seen it</b> (cross-validation). <b>Keep</b> if your label is right, type a new species and <b>Update</b> if not, or <b>Exclude</b> a visit that shouldn't train at all."
+      : q === "removal" ? "Visits someone on the portal flagged for removal, for example because a person is in the picture. They are <b>hidden already</b>, on the portal and on the pages without a login. <b>Keep it off</b> makes that final and changes nothing else here; <b>Show it again</b> puts it back. <b>Human</b> and <b>Exclude</b> keep it off too."
       : q === "excluded" ? "Visits kept out of counts, eBird and training. <b>Restore</b> puts one back."
       : q === "filed" ? "Visits every signal calls Empty: nothing moved (or LM Studio saw nothing), the detector boxed nothing and the trained model agrees. They count as Empty but don't train, and their clips are deleted like confirmed Empty ones. Each morning a few of the day before come back to <b>To review</b> as training negatives. <b>Back to review</b> if one isn't empty, or <b>Confirm all</b> to make the ones so far training data."
       : q === "disagree" ? "Visits to review where the trained model and LM Studio name different things, newest first. Each card starts on LM Studio's answer, so check the frames before you confirm. These are also in <b>To review</b>; a squirrel and a bird in one clip often lands here. <b>Confirm all</b> skips them: confirm each with Enter (or change the card first)."
@@ -267,6 +271,8 @@ const Review = {
     el.innerHTML = `
       <div class="vhead"><span class="time">${esc(fmtTime(v.time))}</span>${feederChip(v)}
         ${v.disagree && !v.label ? `<span class="chip unknown" title="The trained model and LM Studio name different things: look before confirming">⚠ disagree</span>` : ""}
+        ${v.removal ? `<span class="chip urgent" title="Someone on the portal wants this visit removed. It is hidden there and on the pages without a login until you decide.">🚫 flagged for removal${v.removal_note ? `: “${esc(v.removal_note)}”` : ""}</span>` : ""}
+        ${v.withheld ? '<span class="chip alt" title="Flagged for removal on the portal, and kept off it and the pages without a login">🚫 kept off the pages</span>' : ""}
         ${v.flagged ? `<span class="chip unknown" title="Someone pressed Wrong bird? on the home page. Saving a label answers it.">⚑ flagged${v.flag_note ? `: “${esc(v.flag_note)}”` : ""}</span>` : ""}
         ${v.lens ? '<span class="chip unknown" title="Much of this camera\'s usual view has lost its detail, as when snow or ice sticks to the lens. The station names no species then.">lens covered</span>' : ""}
         ${v.glimpse ? '<span class="chip unknown" title="The clip seems empty, but frame by frame something was in view. The clearest moment is among the frames: look at it before confirming.">👀 there for a moment</span>' : ""}
@@ -301,6 +307,8 @@ const Review = {
           title="The most birds of this species at once, for a FeederWatch count. Leave empty for one, or LM Studio's count.">
         <label class="countonly" title="Count this visit (species, how many, eBird) but keep its frames out of training, e.g. a bird hidden behind the feeder or a blurry clip (o)">
           <input type="checkbox" ${v._train ? "" : "checked"}> Count only<span class="nobox" ${this.noBox(v) ? "" : "hidden"}>(no yellow box)</span></label>
+        ${v.removal ? '<button class="btn danger" data-a="keepoff" title="It stays off the portal and the pages without a login. Its label and counts here stay.">Keep it off</button>' : ""}
+        ${v.removal || v.withheld ? '<button class="btn" data-a="showagain" title="Nothing wrong with it: show it on the portal and the public pages again">Show it again</button>' : ""}
         <button class="btn primary" data-a="confirm">${v.label ? "Update" : "Confirm"} ⏎</button>
         <button class="btn" data-a="Empty" title="Set to Empty (confirm later)">Empty (e)</button>
         <button class="btn" data-a="Squirrel">Squirrel (s)</button>
@@ -362,6 +370,7 @@ const Review = {
       else if (a === "unlabel") this.unlabel(v, el);
       else if (a === "keep") this.keep(v, el);
       else if (a === "unfile") this.unfile(v, el);
+      else if (a === "keepoff" || a === "showagain") this.removal(v, el, a === "keepoff");
       else if (a === "exclude" || a === "restore") this.exclude(v, el, a === "exclude");
       else { this.pickSpecies(v, el, a); if (a === "Person") this.save(v, el); }   // a person is hidden at once, not at Confirm
     }));
@@ -578,7 +587,7 @@ const Review = {
   // The model and LM Studio disagree and nobody has touched the card: Confirm all would save LM Studio's guess
   // unseen, so it leaves these for one-by-one review (Enter). Changing the card on purpose releases it.
   // The same for a second species the station found: its frame tags become training data, so someone looks first.
-  held(v) { return (!!v.disagree || !!v.seen || !!v.glimpse) && !v._edited; },
+  held(v) { return !!v.removal || ((!!v.disagree || !!v.seen || !!v.glimpse) && !v._edited); },
 
   // Labelled cards with changes (species, frames, frame tags) that only Update saves: Confirm all never does.
   unsaved() {
@@ -606,14 +615,14 @@ const Review = {
     const unsaved = this.unsaved().map(({ el }) => el);
     const mark = (els, text) => els.forEach((el) => { el.classList.add("skipped"); const m = $(".msg", el); m.className = "msg err"; m.textContent = text; });
     mark(skipped, "Skipped by Confirm all: pick a species from the list (and at least one frame, or tick Count only).");
-    mark(held, "Skipped by Confirm all: the model and LM Studio disagree, or there is a second species. Check the frames, then confirm this one (Enter).");
+    mark(held, "Skipped by Confirm all: it is flagged for removal, the model and LM Studio disagree, or there is a second species. Check the frames, then confirm this one (Enter).");
     mark(unsaved, "Not saved: Confirm all only saves new visits. Press Update to save your changes to this label.");
     const later = items.splice(500).length;   // the most the server takes at once
     const unseen = this.visits.filter((v) => v._below && !v.label && !v.excluded).length;
     const notes = [
       later && `${later} more than fit in one go: press Confirm all again for them`,
       unseen && `${unseen} left out: they loaded further down and haven't been on screen yet`,
-      held.length && `${held.length} skipped: the model and LM Studio disagree, there is a second species, or something was there only for a moment (check each, then Enter)`,
+      held.length && `${held.length} skipped: flagged for removal, the model and LM Studio disagree, there is a second species, or something was there only for a moment (check each, then Enter)`,
       skipped.length && `${skipped.length} skipped: no valid species`,
       unsaved.length && `${unsaved.length} already-labelled visit(s) have unsaved changes: press Update on each`,
     ].filter(Boolean);
@@ -713,6 +722,19 @@ const Review = {
       el.classList.add("done"); $(".msg", el).className = "msg"; $(".msg", el).textContent = "Back in To review.";
       this.counts(); this.setFocus(this.focus + 1);
     } catch (err) { $(".msg", el).className = "msg err"; $(".msg", el).textContent = err.message; }
+  },
+
+  async removal(v, el, remove) {
+    const msg = $(".msg", el);
+    try {
+      await api(`/api/visits/${v.trace_id}/removal`, { method: "POST", body: JSON.stringify({ remove }) });
+      v.removal = null; v.withheld = remove ? 1 : 0;
+      $('button[data-a="keepoff"]', el)?.remove();
+      if (!remove) $('button[data-a="showagain"]', el)?.remove();
+      el.classList.add("done"); msg.className = "msg";
+      msg.textContent = remove ? "Kept off the portal and the public pages." : "Shows again. The portal gets it back within a minute or so.";
+      this.counts(); this.updateConfirmAll(); this.setFocus(this.focus + 1);
+    } catch (err) { msg.className = "msg err"; msg.textContent = err.message; }
   },
 
   async exclude(v, el, on) {

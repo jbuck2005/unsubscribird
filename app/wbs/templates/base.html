@@ -11,10 +11,10 @@
 <body data-page="{{ page }}">
   <header>
     <span class="brand"><img src="{{ base }}/static/brand/mark-192.png?v={{ asset_v }}" alt="">{{ brand.wordmark(cfg.site_name) }}</span>
-    <button type="button" class="navtoggle" aria-expanded="false" aria-controls="mainnav" aria-label="Menu"><span aria-hidden="true">☰</span>{% if page %} <span class="navpage">{{ page|title }}</span>{% endif %}</button>
+    <button type="button" class="navtoggle" aria-expanded="false" aria-controls="mainnav" aria-label="Menu"><span aria-hidden="true">☰</span>{% if removals %} <b class="alert" title="Flagged for removal on the portal">{{ removals }}</b>{% endif %}{% if page %} <span class="navpage">{{ page|title }}</span>{% endif %}</button>
     <nav id="mainnav">
       <a href="{{ base }}/" title="The kids' page">🏠 Home</a>
-      <a href="{{ base }}/admin" class="{{ 'on' if page == 'review' }}">Review</a>
+      <a href="{{ base }}/admin" class="{{ 'on' if page == 'review' }}">Review{% if removals %} <b class="alert" title="Flagged for removal on the portal">{{ removals }}</b>{% endif %}</a>
       <a href="{{ base }}/admin/gallery" class="{{ 'on' if page == 'gallery' }}">Gallery</a>
       <a href="{{ base }}/admin/dataset" class="{{ 'on' if page == 'dataset' }}">Dataset</a>
       <a href="{{ base }}/admin/model" class="{{ 'on' if page == 'model' }}">Model</a>

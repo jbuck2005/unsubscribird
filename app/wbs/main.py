@@ -392,14 +392,16 @@ def about_links(names) -> dict[str, dict[str, str]]:
 NOT_PRIVATE = f"""LOWER(COALESCE(l.species, v.rec_species, '')) != '{PRIVATE.lower()}'
                   AND NOT EXISTS (SELECT 1 FROM json_each(COALESCE({ALSO}, '[]'))
                                   WHERE LOWER(value) = '{PRIVATE.lower()}')"""
+# Flagged for removal on the portal: hidden while it waits for an answer in Review, and for good when that is yes.
+NOT_REMOVED = "v.removal IS NULL AND v.withheld=0"
 # A bird behind a covered lens (lens.py) shows too, without a name.
-PUBLIC_VISIT = f"""v.excluded=0 AND COALESCE(l.species, v.rec_species) != 'Empty'
+PUBLIC_VISIT = f"""v.excluded=0 AND {NOT_REMOVED} AND COALESCE(l.species, v.rec_species) != 'Empty'
                   AND (l.species IS NOT NULL OR (v.rec_species IN (SELECT name FROM species)
                                                  AND v.rec_species != 'Other animal'
                                                  AND (v.rec_species != 'Unknown bird' OR v.rec_source='lens')))
                   AND {NOT_PRIVATE}"""
 # "Shown without a login" set to confirmed visits only: a person has labelled it, and not as Empty.
-PUBLIC_CONFIRMED = f"v.excluded=0 AND l.species IS NOT NULL AND l.species != 'Empty' AND {NOT_PRIVATE}"
+PUBLIC_CONFIRMED = f"v.excluded=0 AND {NOT_REMOVED} AND l.species IS NOT NULL AND l.species != 'Empty' AND {NOT_PRIVATE}"
 
 
 def public_where() -> str:
@@ -555,7 +557,8 @@ def review_json(v, index: dict[str, str]) -> dict[str, Any]:
 
 # ---- pages ----------------------------------------------------------------------
 def _page(request: Request, template: str, page: str):
-    return templates.TemplateResponse(request, template, {"version": version_label, "page": page})
+    return templates.TemplateResponse(request, template, {"version": version_label, "page": page,
+                                      "removals": db.one("SELECT COUNT(*) n FROM visits WHERE removal IS NOT NULL")["n"]})
 
 
 @app.get("/healthz")
@@ -1139,6 +1142,8 @@ QUEUES = {
     "excluded": "v.excluded=1",
     # Someone on the home page said "Wrong bird?". Labelled visits too: a confirmed label can be wrong.
     "flagged": "v.flagged IS NOT NULL AND v.excluded=0",
+    # Someone on the portal flagged it for removal: labelled or not, it waits here for a yes or no.
+    "removal": "v.removal IS NOT NULL",
     "failed": "v.status='failed' AND v.excluded=0",
     "all": "1=1",
 }
@@ -1188,7 +1193,8 @@ def visits_page(queue: str, limit: int, offset: int = 0, species: str | None = N
         args.append(json.dumps(loaded))
     index = species_index()
     order = ("c.p_label ASC, v.ts DESC" if queue == "check" else "v.flagged DESC" if queue == "flagged"
-             else "v.ts DESC" if queue == "disagree" else "(v.rec_source='uncertain') DESC, v.ts DESC")
+             else "v.removal DESC" if queue == "removal" else "v.ts DESC" if queue == "disagree"
+             else "(v.removal IS NOT NULL) DESC, (v.rec_source='uncertain') DESC, v.ts DESC")
     if queue == "disagree" or uncertain is not None:   # worked out in Python: filter, then page
         ids = [r["trace_id"] for r in db.q(f"""SELECT v.trace_id FROM visits v LEFT JOIN labels l USING(trace_id)
                                                {CHECK_JOIN} WHERE {where} ORDER BY {order}""", *args)
@@ -1261,6 +1267,9 @@ def save_label(trace_id: str, body: LabelIn, index: dict[str, str]) -> dict[str,
     db.set_label(trace_id, name, frame_ids, body.count, source, per_frame, sorted(seen), train=body.train)
     db.set_visit(trace_id, flagged=None, flag_note=None)     # a person has looked: the flag is answered
     also = sorted({s for s in per_frame.values() if s != "Empty"} | seen)
+    # Only Person answers a removal flag: another species says what the bird is, not whether the picture may show.
+    if v["removal"] is not None and any(is_private(s) for s in (name, *also)):
+        db.set_visit(trace_id, removal=None, withheld=1)
     vj = visit_json(v, index)   # the clip's name follows the new label
     return {"ok": True, "species": name, "source": source, "frame_species": per_frame, "also": also, "train": body.train,
             "also_seen": sorted(seen), "clip_name": vj["clip_name"], "clip_href": vj["clip_href"]}
@@ -1309,10 +1318,34 @@ class ExcludeIn(BaseModel):
 def api_exclude(trace_id: str, body: ExcludeIn):
     """Keep a visit (and its label) out of everything: training, counts, eBird and the review queues; reversible.
     To count a visit without training on it, label it with train=False instead."""
-    if not db.one("SELECT 1 FROM visits WHERE trace_id=?", trace_id):
+    v = db.one("SELECT removal FROM visits WHERE trace_id=?", trace_id)
+    if not v:
         raise HTTPException(404)
     db.set_visit(trace_id, excluded=int(body.excluded))
+    if body.excluded and v["removal"] is not None:       # answers the flag; restoring the visit doesn't show it again
+        db.set_visit(trace_id, removal=None, withheld=1)
     return {"ok": True, "excluded": body.excluded}
+
+
+class RemovalIn(BaseModel):
+    remove: bool
+
+
+@app.post("/api/visits/{trace_id}/removal")
+def api_removal(trace_id: str, body: RemovalIn):
+    """Answer a portal viewer who flagged a visit for removal. Yes: it stays off the portal and the pages without a
+    login; its label, counts and training here don't change. No (also later): it shows again in both places."""
+    v = db.one("SELECT removal, withheld FROM visits WHERE trace_id=?", trace_id)
+    if not v:
+        raise HTTPException(404)
+    if v["removal"] is None and not v["withheld"]:
+        raise HTTPException(409, "nobody flagged this visit for removal")
+    if body.remove:
+        db.set_visit(trace_id, removal=None, withheld=1)
+    else:
+        db.set_visit(trace_id, removal=None, removal_note=None, withheld=0)
+        portal.put_back(trace_id)
+    return {"ok": True, "withheld": body.remove}
 
 
 @app.post("/api/visits/{trace_id}/unfile")

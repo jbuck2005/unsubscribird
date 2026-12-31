@@ -3,6 +3,12 @@
 The bird portal's own versions, apart from the station's ([`addon/CHANGELOG.md`](../addon/CHANGELOG.md)). The readable
 story of each is in [`RELEASES.md`](RELEASES.md).
 
+## Unreleased
+
+* **🚫 Flag for removal** takes the place of Remove. The visit is still hidden from everybody at once and its files are
+  deleted here, but now the viewer can say why, and whoever runs the station decides on its Review page whether it stays
+  off or comes back. The Review part needs a station newer than 0.32.0.
+
 ## 0.1.0
 
 The first version. It needs a station of version 0.32.0 or newer.

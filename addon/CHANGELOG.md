@@ -23,6 +23,10 @@
 * **Review: a visit without a yellow box starts as Count only.** When a visit is named as a bird, squirrel or chipmunk but
   the detector boxed none in any frame, confirming it (also with Confirm all) counts it and leaves its frames out of
   training. Untick Count only when the pictures are good. Labels you already saved don't change.
+* **Flagged for removal on the portal: you decide, and it comes first.** When a portal viewer flags a visit for removal, for
+  example because a person is in it, it disappears from the portal at once and now also from this station's pages without a
+  login. Review opens with those visits in a red Removal tab, and every admin page shows how many wait. **Keep it off** or
+  **Show it again**; Human and Exclude keep it off too. Visits removed on the portal before this update stay as they were.
 * Home page: after "Wrong bird?" the thank-you note says somebody will check the bird, not a grown-up.
 * Review: LM Studio's notes no longer look struck through, and the buttons on a frame stay on the picture.
 

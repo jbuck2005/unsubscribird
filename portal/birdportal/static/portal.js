@@ -156,20 +156,25 @@ Autocomplete.attach($("v-note"), { species: () => about.species,
 let sending = null;
 function ask(kind) {
   sending = kind;
-  $("v-ask").textContent = kind === "wrong" ? "What do you think it is? (optional)" : "Remove this visit from the site for good?";
-  $("v-note").hidden = kind !== "wrong"; $("v-note").value = "";
-  $("v-send").textContent = kind === "wrong" ? "Send" : "Remove";
+  $("v-ask").textContent = kind === "wrong" ? "What do you think it is? (optional)" : "Hide this visit for everybody now, and ask for its removal?";
+  $("v-note").hidden = kind !== "wrong"; $("v-why").hidden = kind === "wrong"; $("v-note").value = $("v-why").value = "";
+  $("v-send").textContent = kind === "wrong" ? "Send" : "Flag for removal";
   $("v-form").hidden = false; $("v-msg").hidden = true;
   $("v-note").placeholder = about.species.length ? "Start typing a bird" : "";
-  (kind === "wrong" ? $("v-note") : $("v-cancel")).focus();
+  $(kind === "wrong" ? "v-note" : "v-why").focus();
 }
 $("v-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const v = shown[at], kind = sending;
   try {
-    await api(`/api/visits/${v.id}/${kind}`, { note: $("v-note").value });
+    await api(`/api/visits/${v.id}/${kind}`, { note: $(kind === "wrong" ? "v-note" : "v-why").value });
     $("v-form").hidden = true;
-    if (kind === "remove") { close(); load(view.day); return; }
+    if (kind === "remove") {
+      close(); await load(view.day);
+      $("done").textContent = "Thanks! It is hidden now, and somebody will decide whether it stays off."; $("done").hidden = false;
+      setTimeout(() => { $("done").hidden = true; }, 10000);
+      return;
+    }
     $("v-msg").textContent = "Thanks! Someone will have a look.";
   } catch (err) { $("v-msg").textContent = err.message; }
   $("v-msg").hidden = false;

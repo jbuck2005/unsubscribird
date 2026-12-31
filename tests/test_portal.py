@@ -970,6 +970,69 @@ def test_what_viewers_say_comes_back(home, store):
     assert home.db.one("SELECT 1 FROM visits WHERE trace_id='traceA001' AND excluded=0")    # the station keeps its own
 
 
+@pytest.fixture
+def flagged(home, store):
+    """The House Finch, flagged for removal on the portal, and what the station's API says to `answer`."""
+    home.run_once()
+    old = store.one("SELECT id FROM visits WHERE species='House Finch'")["id"]
+    r = viewer(store).post(f"/api/visits/{old}/remove", json={"note": "  my  neighbour <b>walks</b> by "})
+    assert r.status_code == 200 and shown(store) == {"Blue Jay"} and not store.file(old, "jpg").exists()     # at once
+    assert main.public_visit("traceA001")               # the station hasn't heard yet
+    home.run_once()
+    return old
+
+
+@pytest.fixture
+def review(home, monkeypatch):
+    monkeypatch.setattr(main, "portal", home)
+    c = TestClient(main.app)
+    c.queue = lambda q: [v["trace_id"] for v in c.get(f"/api/visits?queue={q}").json()["visits"]]
+    return c
+
+
+def test_a_removal_flag_comes_first_in_review_and_hides_the_visit(home, store, flagged, review):
+    v = home.db.one("SELECT * FROM visits WHERE trace_id='traceA001'")
+    assert v["removal"] and v["removal_note"] == "my neighbour <b>walks</b> by"
+    assert review.queue("removal") == ["traceA001"] and review.queue("review")[0] == "traceA001"
+    assert not main.public_visit("traceA001") and main.public_visit("traceA000")
+    assert 'class="alert"' in review.get("/admin/settings").text
+    # Saying which bird it is doesn't show it again.
+    frame = home.db.one("SELECT id FROM frames WHERE trace_id='traceA001'")["id"]
+    assert review.post("/api/visits/traceA001/label", json={"species": "House Finch", "frame_ids": [frame]}).status_code == 200
+    home.run_once()
+    assert review.queue("removal") == ["traceA001"] and shown(store) == {"Blue Jay"} and not main.public_visit("traceA001")
+
+
+def test_a_removal_can_be_made_final(home, store, flagged, review):
+    assert review.post("/api/visits/traceA001/removal", json={"remove": True}).json()["withheld"]
+    home.run_once()
+    assert not review.queue("removal") and shown(store) == {"Blue Jay"} and not main.public_visit("traceA001")
+    assert 'class="alert"' not in review.get("/admin/settings").text
+    assert home.db.one("SELECT 1 FROM visits WHERE trace_id='traceA001' AND excluded=0")        # still counts here
+
+
+def test_a_removal_can_be_undone_also_for_an_old_visit(home, store, flagged, review):
+    review.post("/api/visits/traceA001/removal", json={"remove": True})
+    home.db.set_visit("traceA001", ts=time.time() - 60 * 86400)                   # older than a new portal is filled
+    assert review.post("/api/visits/traceA001/removal", json={"remove": False}).status_code == 200
+    home.run_once()
+    new = store.one("SELECT id FROM visits WHERE species='House Finch'")["id"]
+    assert new != flagged and store.file(new, "jpg").exists() and main.public_visit("traceA001")
+    assert review.post("/api/visits/traceA001/removal", json={"remove": True}).status_code == 409     # nobody asked
+
+
+@pytest.mark.parametrize("answer", ["Person", "exclude"])
+def test_person_and_exclude_answer_a_removal_flag(home, store, flagged, review, answer):
+    if answer == "exclude":
+        for on in (True, False):        # restored later: still not shown
+            assert review.post("/api/visits/traceA001/exclude", json={"excluded": on}).status_code == 200
+    else:
+        frame = home.db.one("SELECT id FROM frames WHERE trace_id='traceA001'")["id"]
+        assert review.post("/api/visits/traceA001/label", json={"species": answer, "frame_ids": [frame]}).status_code == 200
+    home.run_once()
+    assert not review.queue("removal") and shown(store) == {"Blue Jay"} and not main.public_visit("traceA001")
+
+
 def test_feedback_that_does_not_fit_is_skipped(home, store, monkeypatch):
     home.run_once()
     pid = store.one("SELECT id FROM visits WHERE species='Blue Jay'")["id"]
