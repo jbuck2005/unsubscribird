@@ -240,6 +240,10 @@ sticker for every bird found this year, and blanks for the ones on your species 
   closely: no guess is sure enough (Settings: *Trust the model from*, *Trust LM Studio from*), there is a second
   species to check, the trained model and LM Studio disagree, or someone marked it Wrong bird?. Confirm all only saves
   what the filter shows.
+  **Removal**, in red, holds what a viewer of the [portal](portal/README.md) flagged for removal, for example because a
+  person is in the picture. Review opens there while any wait, and every admin page shows how many. They are off the
+  portal and the pages without a login already: **Keep it off** (or Human, or Exclude) makes that final, **Show it again** puts
+  a visit back. Until you decide, saving another species doesn't show it, and Confirm all skips it.
   Disagree lists visits to review where the trained model and LM Studio name different things. Confirm all skips
   them (it would save LM Studio's answer unseen) until you confirm each one or change its card, and it warns about
   labelled cards with unsaved changes, which only Update saves.

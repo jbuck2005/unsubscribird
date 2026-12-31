@@ -184,7 +184,11 @@ class DB:
                              # 0.31: sure Empty visits kept out of To review (triage.py): filed, sample or kept
                              ("triage", "TEXT"), ("triaged", "REAL"),
                              ("looked", "REAL"),      # 0.33: when the clip got its second look (secondlook.py)
-                             ("lens", "INTEGER")):    # 1: snow or ice on the lens, 0: clear, NULL: can't tell (lens.py)
+                             ("lens", "INTEGER"),     # 1: snow or ice on the lens, 0: clear, NULL: can't tell (lens.py)
+                             # 0.33: a portal viewer asked to remove the visit: when, and why. It is off every public
+                             # page until someone answers in Review. withheld=1: they agreed, so it stays off.
+                             ("removal", "REAL"), ("removal_note", "TEXT"),
+                             ("withheld", "INTEGER NOT NULL DEFAULT 0")):
                 if col not in vcols:  # 0.5: live recognition result published to Home Assistant
                     c.execute(f"ALTER TABLE visits ADD COLUMN {col} {typ}")
             feeders.backfill(c)

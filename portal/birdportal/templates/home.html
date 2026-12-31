@@ -30,6 +30,7 @@
 <div id="feeders" class="chips" role="group" aria-label="Feeder"></div>
 <div id="chips" class="chips" role="group" aria-label="Bird"></div>
 <p id="about" class="about" hidden></p>
+<p id="done" class="about" role="status" hidden></p>
 <main id="grid" class="grid"></main>
 <div id="empty" class="empty" hidden><div class="empty-bird">🐦</div><p>No birds here yet. New visits appear by themselves.</p></div>
 <p id="problem" class="error" role="alert" hidden></p>
@@ -40,9 +41,10 @@
     <video id="v-video" controls playsinline autoplay></video>
     <img id="v-photo" alt="" hidden>
     <figcaption><span id="v-name"></span> <span id="v-time"></span> <span id="v-count"></span></figcaption>
-    <div class="v-tools"><button id="v-card-btn" title="The bird's card (or Ctrl-click a clip)">🃏 Card</button><button id="v-wrong">⚑ Wrong bird?</button><button id="v-remove">Remove</button></div>
+    <div class="v-tools"><button id="v-card-btn" title="The bird's card (or Ctrl-click a clip)">🃏 Card</button><button id="v-wrong">⚑ Wrong bird?</button><button id="v-remove" title="Something here shouldn't be shown, such as a person">🚫 Flag for removal</button></div>
     <form id="v-form" class="v-flag" hidden>
       <label id="v-ask"></label><input id="v-note" maxlength="80" aria-labelledby="v-ask">
+      <input id="v-why" maxlength="200" aria-labelledby="v-ask" placeholder="What is wrong? (optional)" autocomplete="off">
       <button id="v-send"></button> <button type="button" id="v-cancel">Cancel</button>
     </form>
     <p id="v-msg" class="v-flag-msg" role="status" hidden></p>

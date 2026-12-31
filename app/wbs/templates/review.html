@@ -2,6 +2,7 @@
 {% block main %}
 <div class="toolbar">
   <div class="tabs" id="queues">
+    <button data-q="removal" class="urgent" title="Visits someone flagged for removal on the portal. They are hidden there and on the pages without a login until you decide." hidden>🚫 Removal <b data-count="removal"></b></button>
     <button data-q="review" class="on">To review <b data-count="review"></b></button>
     <button data-q="uncertain">Uncertain <b data-count="uncertain"></b></button>
     <button data-q="disagree" title="Visits to review where the trained model and LM Studio name different things">Disagree <b data-count="disagree"></b></button>

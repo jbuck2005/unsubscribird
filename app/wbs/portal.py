@@ -12,8 +12,8 @@ the birds' cards, the species list, the site's name, the outdoor temperature if 
 other kept frames of visits that are on the portal, so that a viewer can choose a bird's picture there.
 
 A corrected bird or a longer clip is sent again, and a visit that is excluded or relabelled Empty is taken off the
-portal. In return the station collects "Wrong bird?" (it goes to Review's Flagged queue), which visits were removed, and
-chosen pictures.
+portal. In return the station collects "Wrong bird?" (it goes to Review's Flagged queue), which visits a viewer flagged for
+removal (gone from the portal at once, and first in Review), and chosen pictures.
 """
 
 from __future__ import annotations
@@ -296,7 +296,8 @@ class Portal:
         return len(due) > PICTURES
 
     def collect(self) -> None:
-        """What viewers said. "Wrong bird?" flags the visit for Review; a removed one is never sent again."""
+        """What viewers said. "Wrong bird?" flags the visit for Review. One flagged for removal is off the portal
+        already; it stays off this site's public pages too, until someone decides in Review."""
         items = self.answer(self.call("GET", "feedback"), "feedback")
         # One that doesn't fit is skipped: it mustn't stop the visits.
         items = [f for f in items if isinstance(f, dict) and type(f.get("id")) is int] if isinstance(items, list) else []
@@ -310,8 +311,17 @@ class Portal:
             elif r and f.get("kind") == "remove":
                 with self.db.tx() as c:
                     c.execute("UPDATE portal_visits SET state='removed' WHERE trace_id=?", (r["trace_id"],))
+                    c.execute("UPDATE visits SET removal=?, removal_note=? WHERE trace_id=? AND withheld=0",
+                              (time.time(), " ".join(str(f.get("note") or "").split())[:200] or None, r["trace_id"]))
         if items:
             self.call("POST", "feedback/seen", json={"ids": [f["id"] for f in items]})
+
+    def put_back(self, trace: str) -> None:
+        """Send a visit again that a viewer had removed. The portal never takes the old id again, so it gets a new one.
+        "sent" with no digest: sent again whatever its age."""
+        with self.db.tx() as c:
+            c.execute("UPDATE portal_visits SET id=?, state='sent', digest='' WHERE trace_id=? AND state='removed'",
+                      (secrets.token_hex(16), trace))
 
     def choose(self, trace: str | None, note: Any) -> None:
         """A viewer chose a bird's picture: a frame of a visit that is there, or none for the station's own pick."""
