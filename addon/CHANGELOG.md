@@ -27,6 +27,12 @@
   example because a person is in it, it disappears from the portal at once and now also from this station's pages without a
   login. Review opens with those visits in a red Removal tab, and every admin page shows how many wait. **Keep it off** or
   **Show it again**; Human and Exclude keep it off too. Visits removed on the portal before this update stay as they were.
+* **Sure visits confirm themselves.** When the trained model is at least 95 % sure, LM Studio names the same species and
+  the detector boxed an animal, a visit skips To review and goes to the new **Auto-confirmed** queue. This includes
+  visits already waiting. They count as before, but they don't train the model and aren't "confirmed" for Shown without
+  a login until you confirm them. Two a day come back to To review as a spot check. **Back to review** undoes one;
+  Settings has the limit, the number of spot checks and an off switch, which puts them all back. Species with fewer than 10
+  confirmed training visits always wait for you.
 * Home page: after "Wrong bird?" the thank-you note says somebody will check the bird, not a grown-up.
 * Review: LM Studio's notes no longer look struck through, and the buttons on a frame stay on the picture.
 

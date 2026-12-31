@@ -75,6 +75,17 @@ PREFS = (
     Pref("ha_model_instant", "Recognition", "Don't wait when the model is",
          "At least this sure, Home Assistant hears at once instead of after LM Studio. Its later answer still "
          "corrects the visit. 1 = always wait.", "float", 0, 1),
+    Pref("auto_confirm", "Review", "Confirm sure visits automatically",
+         "Visits where the trained model and LM Studio name the same species, and the detector boxed an animal, skip "
+         "To review and go to Auto-confirmed. They count as that species but don't train unless you confirm them, and "
+         "\"Confirmed visits only\" (Shown without a login) doesn't include them. Off = every visit goes to To review.",
+         "bool"),
+    Pref("auto_confirm_min", "Review", "When the model is at least",
+         "This sure. Lower confirms more visits, with more mistakes. Raising it sends visits below it back to To review.",
+         "float", 0.75, 1),
+    Pref("auto_confirm_review_per_day", "Review", "Spot checks per day",
+         "Each morning this many of the previous day's auto-confirmed visits, the least sure ones first, come back to "
+         "To review, so you can see how often it is right. 0 = none.", "int", 0, 50),
     Pref("ha_max_age_h", "Recognition", "Ignore visits older than",
          "Older visits aren't sent to Home Assistant.", "float", 1, 168, unit="h"),
     Pref("auto_train", "Training", "Retrain automatically", "Activates the new model only if it isn't worse.", "bool"),

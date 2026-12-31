@@ -181,7 +181,8 @@ class DB:
                              ("clip_removed", "REAL"),    # 0.22: when retention deleted the clip (Empty visits)
                              ("flagged", "REAL"), ("flag_note", "TEXT"),   # 0.29: "Wrong bird?" on the home page
                              ("clip_bytes", "INTEGER"),   # 0.29: size of the clip as downloaded, before the cut
-                             # 0.31: sure Empty visits kept out of To review (triage.py): filed, sample or kept
+                             # 0.31: sure Empty visits kept out of To review (triage.py): filed, sample or kept;
+                             # and sure named ones (autoconfirm.py): auto, spot or kept
                              ("triage", "TEXT"), ("triaged", "REAL"),
                              ("looked", "REAL"),      # 0.33: when the clip got its second look (secondlook.py)
                              ("lens", "INTEGER"),     # 1: snow or ice on the lens, 0: clear, NULL: can't tell (lens.py)

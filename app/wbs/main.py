@@ -62,7 +62,7 @@ health = DeepHealth(embed_worker.detector, embedder)
 trainer = Trainer(db, embed_worker, settings.data_dir / "models")
 recognizer = Recognizer(settings, db, collector.publish, canonical=lambda n: canonical(n, species_index()))
 retention = Retention(settings, db)
-triage = Triage(settings, db)
+triage = Triage(settings, db, recognizer)
 
 
 class ForPortal:
@@ -1129,7 +1129,8 @@ def set_portrait(species: str, frame_id: int | None) -> bool:
 DOUBTFUL = """l.trace_id IS NOT NULL AND v.excluded=0 AND l.train=1 AND c.trace_id IS NOT NULL
               AND (c.predicted != l.species OR c.p_label < 0.6)
               AND (l.checked IS NULL OR l.checked < m.created)"""
-NOT_FILED = "COALESCE(v.triage, '') != 'filed'"   # sure Empty visits skip To review (triage.py)
+# Sure visits skip To review: Empty ones (triage.py) and those every signal gives the same name (autoconfirm.py).
+NOT_FILED = "COALESCE(v.triage, '') NOT IN ('filed', 'auto')"
 QUEUES = {
     "review": f"v.status='prelabelled' AND l.trace_id IS NULL AND v.excluded=0 AND {NOT_FILED}",
     "uncertain": f"v.rec_source='uncertain' AND l.trace_id IS NULL AND v.excluded=0 AND {NOT_FILED}",
@@ -1137,6 +1138,7 @@ QUEUES = {
     # To review, narrowed in Python to visits where the model and LM Studio disagree (see visit_disagrees).
     "disagree": f"v.status='prelabelled' AND l.trace_id IS NULL AND v.excluded=0 AND {NOT_FILED}",
     "filed": "v.triage='filed' AND l.trace_id IS NULL AND v.excluded=0",
+    "auto": "v.triage='auto' AND l.trace_id IS NULL AND v.excluded=0",
     "waiting": "v.status IN ('new','frames') AND l.trace_id IS NULL AND v.excluded=0",
     "labelled": "l.trace_id IS NOT NULL AND v.excluded=0",
     "excluded": "v.excluded=1",
@@ -1350,12 +1352,12 @@ def api_removal(trace_id: str, body: RemovalIn):
 
 @app.post("/api/visits/{trace_id}/unfile")
 def api_unfile(trace_id: str):
-    """A filed Empty visit goes back to To review, and is never filed again."""
+    """A filed Empty or auto-confirmed visit goes back to To review, and stays there until a person labels it."""
     with db.tx() as c:
-        n = c.execute("UPDATE visits SET triage='kept', triaged=? WHERE trace_id=? AND triage='filed'",
+        n = c.execute("UPDATE visits SET triage='kept', triaged=? WHERE trace_id=? AND triage IN ('filed', 'auto')",
                       (time.time(), trace_id)).rowcount
     if not n:
-        raise HTTPException(404, "visit isn't filed")
+        raise HTTPException(404, "visit isn't filed or auto-confirmed")
     return {"ok": True}
 
 
@@ -1474,6 +1476,8 @@ def api_add_frame(trace_id: str, body: GrabIn):
 @app.delete("/api/visits/{trace_id}/label")
 def api_unlabel(trace_id: str):
     db.delete_label(trace_id)
+    with db.tx() as c:      # a person took the name off: it isn't confirmed again without one
+        c.execute("UPDATE visits SET triage='kept' WHERE trace_id=? AND triage='auto'", (trace_id,))
     ha_refresh(trace_id)
     return {"ok": True}
 
