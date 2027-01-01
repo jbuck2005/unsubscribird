@@ -130,7 +130,7 @@ class Settings:
     # as training negatives, spread over the times of day. Off = every visit goes to To review, as before.
     empty_auto_file: bool = field(default_factory=lambda: _env("UNSUB_EMPTY_AUTO_FILE", "true").lower() in ("1", "true", "yes"))
     empty_review_per_day: int = field(default_factory=lambda: int(_env("UNSUB_EMPTY_REVIEW_PER_DAY", "2")))
-    # Visits the trained model (this sure) and LM Studio both give the same name skip To review as auto-confirmed
+    # Visits the trained model (this sure) and LM Studio or BioCLIP give the same name skip To review as auto-confirmed
     # (autoconfirm.py); this many of each day's come back the next day as a spot check.
     auto_confirm: bool = field(default_factory=lambda: _env("UNSUB_AUTO_CONFIRM", "true").lower() in ("1", "true", "yes"))
     auto_confirm_min: float = field(default_factory=lambda: float(_env("UNSUB_AUTO_CONFIRM_MIN", "0.95")))

@@ -76,7 +76,7 @@ PREFS = (
          "At least this sure, Home Assistant hears at once instead of after LM Studio. Its later answer still "
          "corrects the visit. 1 = always wait.", "float", 0, 1),
     Pref("auto_confirm", "Review", "Confirm sure visits automatically",
-         "Visits where the trained model and LM Studio name the same species, and the detector boxed an animal, skip "
+         "Visits where the trained model is sure, LM Studio or BioCLIP names the same species, and the detector boxed an animal, skip "
          "To review and go to Auto-confirmed. They count as that species but don't train unless you confirm them, and "
          "\"Confirmed visits only\" (Shown without a login) doesn't include them. Off = every visit goes to To review.",
          "bool"),
