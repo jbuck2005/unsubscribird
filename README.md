@@ -200,8 +200,8 @@ don't give either one's broker login to someone who shouldn't see the other feed
   returns any filed visit for good. `UNSUB_EMPTY_AUTO_FILE=false` (also on the Settings page) turns it off and
   puts every filed visit back. `visits.triage` records it.
 * **Sure visits confirm themselves.** A visit goes to the **Auto-confirmed** queue instead of To review when the
-  trained model names it at 95 % or more, LM Studio names the same species, the detector boxed an animal, the species
-  has at least 10 confirmed training visits, there is no sign of a second species, the lens was clear and nobody
+  trained model names it at 95 % or more, LM Studio or BioCLIP (on its own, untrained) names the same species, the
+  detector boxed an animal, the species has at least 10 confirmed training visits, there is no sign of a second species, the lens was clear and nobody
   flagged it. Without a trained model or LM Studio nothing is auto-confirmed. It counts as that species, as it did
   before, but it isn't training data, and it isn't a confirmed visit for "Shown without a login", until you confirm it.
   Each morning `UNSUB_AUTO_CONFIRM_REVIEW_PER_DAY` (default 2) of the previous day's come back to To review as a spot

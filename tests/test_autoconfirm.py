@@ -13,13 +13,15 @@ DAY = 86400
 ON = replace(settings, auto_confirm=True, auto_confirm_min=0.95, auto_confirm_review_per_day=0)
 
 
-def visit(trace, name="Blue Jay", conf=0.97, vlm=("Blue Jay", 0.9), box=True, ts=None, rec=True, **fields):
+def visit(trace, name="Blue Jay", conf=0.97, vlm=("Blue Jay", 0.9), bio=None, box=True, ts=None, rec=True, **fields):
     db = main.db
     db.upsert_visit({"trace_id": trace, "serial": "cam", "timestamp": ts or time.time() - 600, "time": "t"})
     fid = db.add_frame(trace, "clip", f"visits/{trace}/f0.jpg", None, 0.0, 0.5, 10, 10)
     if vlm:
         db.add_suggestion(trace, fid, "vlm", "m", {"bird_present": vlm[0] is not None, "species": vlm[0],
                                                    "confidence": vlm[1]}, "")
+    if bio:
+        db.add_suggestion(trace, None, "bioclip", "bioclip-2", {"species": bio, "confidence": 0.7}, "")
     if name:
         db.add_suggestion(trace, None, "model", "v1", {"species": name, "confidence": conf}, "")
     if box:
@@ -70,7 +72,9 @@ def test_only_visits_every_signal_agrees_on():
     visit("ac-sure")
     doubtful = [
         visit("ac-model-less-sure", conf=0.94),
-        visit("ac-vlm-other", vlm=("House Finch", 0.9)),
+        visit("ac-vlm-other", vlm=("House Finch", 0.7)),
+        visit("ac-both-other", vlm=("House Finch", 0.7), bio="American Goldfinch"),
+        visit("ac-vlm-new-species", vlm=("House Finch", 0.9), bio="Blue Jay"),      # a species the model never learned
         visit("ac-no-vlm", vlm=None),
         visit("ac-vlm-only", name=None),
         visit("ac-no-box", box=False),
@@ -90,6 +94,33 @@ def test_only_visits_every_signal_agrees_on():
     assert state("ac-sure") == "auto"
     assert {t: state(t) for t in doubtful if t != "ac-kept"} == {t: None for t in doubtful if t != "ac-kept"}
     assert state("ac-kept") == "kept"
+
+
+def test_bioclip_is_a_second_opinion_too():
+    """LM Studio often names a close-up wrong: BioCLIP agreeing with the model is enough."""
+    visit("ac-bio", vlm=("House Finch", 0.7), bio="blue jay")
+    assert run()["confirmed"] == 1 and state("ac-bio") == "auto"
+    main.db.add_suggestion("ac-bio", None, "bioclip", "bioclip-2", {"species": "House Finch", "confidence": 0.7}, "")
+    assert run()["returned"] == 1 and state("ac-bio") is None
+
+
+def test_spot_result_keeps_what_the_station_had_said():
+    c = TestClient(main.app)
+    for t in ("ac-sr-1", "ac-sr-2"):
+        visit(t, vlm=("House Finch", 0.7), bio="Blue Jay")
+        main.db.set_visit(t, triage="spot")
+        c.post(f"/api/visits/{t}/label", json={"species": "Blue Jay", "frame_ids": [], "train": False})
+        assert state(t) == "spot-right"
+    c.post("/api/visits/ac-sr-2/label", json={"species": "Blue Jay", "frame_ids": [], "count": 2, "train": False})
+    assert state("ac-sr-2") == "spot-right"
+    c.post("/api/visits/ac-sr-2/label", json={"species": "House Finch", "frame_ids": [], "train": False})
+    assert state("ac-sr-2") == "spot-wrong"
+    auto = c.get("/api/stats").json()["triage"]["auto"]
+    assert (auto["spots_checked"], auto["spots_right"]) == (2, 1)
+    now = time.time()      # labelled spot checks still count as that day's
+    visit("ac-sr-3", ts=now - 700)
+    main.db.set_visit("ac-sr-3", triage="auto")
+    assert autoconfirm.spot_check(main.db, 2, now - 800, now, now) == 0
 
 
 def test_a_second_species_waits_for_a_person(monkeypatch):

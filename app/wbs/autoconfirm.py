@@ -1,13 +1,15 @@
 """Confirm sure visits without a person, so To review holds the ones worth a look.
 
-A visit where the trained model and LM Studio name the same bird, and the model is sure, is *auto-confirmed*: it leaves
+A visit the trained model is sure of, and where LM Studio or BioCLIP names the same bird, is *auto-confirmed*: it leaves
 To review for the Auto-confirmed queue. It counts as that species, as it did before. No label is saved for it:
 - it isn't training data, so the model never learns from its own answers;
 - "Shown without a login: Confirmed visits only" still means that a person has looked;
 - it is undone in one press (Back to review), and correcting it there saves a label as anywhere else.
 
 A visit is auto-confirmed only when all of these agree (see sure_named):
-- the model names it at `auto_confirm_min` or more, and LM Studio's answer for the visit is the same species;
+- the model names it at `auto_confirm_min` or more, and a second opinion is the same species: LM Studio's answer for the
+  visit, or BioCLIP's own (zero-shot, not trained here). LM Studio alone kept back too many close-ups the model had
+  right; the model alone would take a bird it never learned for one it knows;
 - the detector (OWL-ViT) boxed an animal in one of its frames;
 - the species has MIN_VISITS confirmed visits to learn from, and isn't Person, Empty or another catch-all;
 - there is no second species, not even a suggested one, the lens wasn't covered, and nobody flagged the visit or asked for its removal.
@@ -16,7 +18,7 @@ Each day, `auto_confirm_review_per_day` of the previous day's auto-confirmed vis
 check*, the ones the model was least sure of first, one per species before a second of any. They show how often this is
 right, and keep new pictures coming for training.
 
-It shares visits.triage with triage.py: 'auto', 'spot' (picked back for review) or 'kept' (a person sent it back; never
+It shares visits.triage with triage.py: 'auto', 'spot' (picked back for review; 'spot-right' or 'spot-wrong' once labelled) or 'kept' (a person sent it back; never
 auto-confirmed again). A visit that no longer passes, because it was flagged, the model answers differently or the
 limit went up, returns to To review by itself. So does every one when the setting is turned off.
 """
@@ -43,6 +45,20 @@ def learned(db) -> set[str]:
             if r["n"] >= MIN_VISITS and r["species"].strip().lower() not in NEVER}
 
 
+def bioclip_name(db, recognizer, trace_id: str) -> str | None:
+    """BioCLIP's own answer for the visit, without this station's training (embed.py)."""
+    r = db.one("SELECT species FROM suggestions WHERE trace_id=? AND source='bioclip' ORDER BY id DESC", trace_id)
+    return recognizer.canonical(r["species"]) if r else None
+
+
+def spot_result(triage: str | None, was: str | None, label: str) -> str | None:
+    """visits.triage after a person labels a visit. `was` is the name it had until now: the station's on a spot check, a
+    person's once it was checked. Kept there, since a model trained later may answer differently."""
+    if triage == "spot" or (triage == "spot-right" and was != label):
+        return "spot-right" if was == label else "spot-wrong"
+    return triage
+
+
 def sure_named(db, recognizer, v, known: set[str], minimum: float) -> bool:
     """True when every signal names the same species for this unconfirmed visit (see the module docstring)."""
     if v["flagged"] is not None or v["removal"] is not None or v["withheld"] or v["excluded"] or v["quiet"] or v["lens"]:
@@ -54,7 +70,7 @@ def sure_named(db, recognizer, v, known: set[str], minimum: float) -> bool:
         return False
     if not model or model["species"] != name or (model["confidence"] or 0) < minimum:
         return False
-    if not vlm or vlm["species"] != name:
+    if not (vlm and vlm["species"] == name) and bioclip_name(db, recognizer, v["trace_id"]) != name:
         return False
     return db.one("""SELECT 1 FROM detections d JOIN frames f ON f.id=d.frame_id
                      WHERE f.trace_id=? AND f.rejected=0 AND d.source='owlvit'""", v["trace_id"]) is not None
@@ -115,7 +131,7 @@ def pick_spots(candidates: list, n: int) -> list[str]:
 
 def spot_check(db, n: int, start: float, end: float, now: float) -> int:
     """Send `n` of the auto-confirmed visits between start and end back to To review, once. Returns how many."""
-    if n <= 0 or db.one("SELECT 1 FROM visits WHERE triage='spot' AND ts >= ? AND ts < ?", start, end):
+    if n <= 0 or db.one("SELECT 1 FROM visits WHERE triage LIKE 'spot%' AND ts >= ? AND ts < ?", start, end):
         return 0
     rows = db.q("""SELECT v.trace_id, v.ts, v.rec_species, v.rec_conf FROM visits v LEFT JOIN labels l USING(trace_id)
                    WHERE v.triage='auto' AND l.trace_id IS NULL AND v.excluded=0 AND v.ts >= ? AND v.ts < ?""", start, end)
@@ -140,8 +156,7 @@ def undo_all(db) -> int:
 def stats(settings, db) -> dict:
     n = db.one("""SELECT COUNT(*) n FROM visits v LEFT JOIN labels l USING(trace_id)
                   WHERE v.triage='auto' AND l.trace_id IS NULL AND v.excluded=0""")["n"]
-    # LM Studio named the same species, so a label that agrees with it (source confirmed) agrees with this too.
-    spots = db.one("""SELECT COUNT(*) n, COALESCE(SUM(l.source='confirmed'), 0) ok FROM visits v JOIN labels l USING(trace_id)
-                      WHERE v.triage='spot' AND v.excluded=0""")
+    spots = db.one("""SELECT COUNT(*) n, COALESCE(SUM(v.triage='spot-right'), 0) ok FROM visits v JOIN labels l USING(trace_id)
+                      WHERE v.triage IN ('spot-right', 'spot-wrong') AND v.excluded=0""")
     return {"on": settings.auto_confirm, "min": settings.auto_confirm_min, "per_day": settings.auto_confirm_review_per_day,
             "confirmed": n, "spots_checked": spots["n"], "spots_right": spots["ok"]}

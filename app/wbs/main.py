@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__, version_label
-from . import birds, feeders
+from . import autoconfirm, birds, feeders
 from . import feederwatch
 from . import patterns
 from . import frames as framelib
@@ -1266,8 +1266,10 @@ def save_label(trace_id: str, body: LabelIn, index: dict[str, str]) -> dict[str,
             seen.add(other)
     cons = visit_json(v, index)["consensus"]
     source = "confirmed" if cons and cons["species"] == name else "corrected"
+    old = db.one("SELECT species FROM labels WHERE trace_id=?", trace_id)
     db.set_label(trace_id, name, frame_ids, body.count, source, per_frame, sorted(seen), train=body.train)
-    db.set_visit(trace_id, flagged=None, flag_note=None)     # a person has looked: the flag is answered
+    db.set_visit(trace_id, flagged=None, flag_note=None,     # a person has looked: the flag is answered
+                 triage=autoconfirm.spot_result(v["triage"], old["species"] if old else v["rec_species"], name))
     also = sorted({s for s in per_frame.values() if s != "Empty"} | seen)
     # Only Person answers a removal flag: another species says what the bird is, not whether the picture may show.
     if v["removal"] is not None and any(is_private(s) for s in (name, *also)):
