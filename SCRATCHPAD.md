@@ -5,6 +5,14 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2027-01-01: unsubscribird: Auto-confirm high-confidence visits
+
+- Visits my model was sure of still waited in To review, because LM Studio named another bird. It gets close-ups wrong a lot.
+- BioCLIP's own answer now counts as the second opinion too. If both disagree with the model, the visit still waits for me.
+- Spot check results are saved when I label them, so a later model can't change the score.
+- Status: merged into edge as PR 129, tested with made-up visits and checked against my saved labels.
+- Next: see whether To review stays short, and how the spot checks score.
+
 ## 2026-12-31: Removal notes and the portal's firewall
 
 **Changed:** `dev/portal-flag-note`. The firewall refused a removal flag when its note looked like code, and the visit stayed up. It now skips that one field, and the page says when a flag was refused and the visit is still up.
