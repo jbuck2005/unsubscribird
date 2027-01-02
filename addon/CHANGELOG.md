@@ -35,6 +35,8 @@
   confirmed training visits always wait for you.
 * Home page: after "Wrong bird?" the thank-you note says somebody will check the bird, not a grown-up.
 * Review: LM Studio's notes no longer look struck through, and the buttons on a frame stay on the picture.
+* Security: the image library Pillow is updated to 13.1.0, which fixes CVE-2026-137940 and other flaws in reading and
+  writing images. The station never used the feature that CVE is about.
 
 ## 0.32.0
 
