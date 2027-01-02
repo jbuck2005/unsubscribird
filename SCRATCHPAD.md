@@ -5,6 +5,13 @@ sessions. It is never merged into `main` or `edge`.
 
 ---
 
+## 2027-01-02: Pillow 13.1.0 (Dependabot alert 2)
+
+- Pillow 13.1.0 came out today with the fix for CVE-2026-137940. The station never used the affected feature, but the release fixes other image flaws too, so I want it in the next station release.
+- Checked: the advisory's example no longer crashes, the test suite passes, and sample pictures come out identical on the old and new versions.
+- Status: merged into edge as PR 130. Not proven on real bird visits yet.
+- Next: the alert closes when edge reaches main.
+
 ## 2027-01-01: unsubscribird: Auto-confirm high-confidence visits
 
 - Visits my model was sure of still waited in To review, because LM Studio named another bird. It gets close-ups wrong a lot.
